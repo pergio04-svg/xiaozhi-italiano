@@ -14,7 +14,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build True JD9853 Italian
+      - name: Build Complete XT-ROBOTS3 Italian
         run: |
           . $IDF_PATH/export.sh
           CFG_FILE="main/boards/bread-compact-wifi-lcd/config.h"
@@ -36,8 +36,9 @@ jobs:
           }"""
           s = s.replace("#include <esp_log.h>", inc)
           s = s.replace("esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel)", "esp_lcd_new_panel_jd9853(panel_io, &panel_config, &panel)")
-          s = s.replace("panel_config.bits_per_pixel = 16;", "panel_config.bits_per_pixel = 16;\n        panel_config.data_endian = LCD_RGB_DATA_ENDIAN_BIG;")
-          latch = "int pins[] = {1,2,8,13,14,15,16,17,21,38,39,40,41,42,47,48}; for(int x:pins){ gpio_reset_pin((gpio_num_t)x); gpio_set_direction((gpio_num_t)x, GPIO_MODE_OUTPUT); gpio_set_level((gpio_num_t)x, 1); }\n        InitializeSpi();"
+          s = s.replace("panel_config.bits_per_pixel = 16;", "panel_config.bits_per_pixel = 16;\n        panel_config.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;\n        panel_config.data_endian = LCD_RGB_DATA_ENDIAN_BIG;")
+          s = s.replace("esp_lcd_panel_invert_color(panel, true);", "esp_lcd_panel_invert_color(panel, false);\n        esp_lcd_panel_disp_on_off(panel, true);")
+          latch = "int pins[] = {1,2,8,13,14,15,16,17,21,47,48}; for(int x:pins){ gpio_reset_pin((gpio_num_t)x); gpio_set_direction((gpio_num_t)x, GPIO_MODE_OUTPUT); gpio_set_level((gpio_num_t)x, 1); }\n        InitializeSpi();"
           s = s.replace("InitializeSpi();", latch)
           open(p, "w").write(s)
           cm = "main/CMakeLists.txt"
@@ -55,5 +56,5 @@ jobs:
       - name: Upload Firmware Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: xiaozhi-italiano-jd9853-true
+          name: xiaozhi-italiano-display-wifi-ok
           path: build/merged-binary.bin
