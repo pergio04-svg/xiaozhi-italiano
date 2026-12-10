@@ -14,6 +14,48 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Read Audio Pins
+      - name: Build Complete XT-ROBOTS3 Italian
         run: |
-          find main/boards -path "*aipi*" -name "*.h" -exec cat {} +
+          . $IDF_PATH/export.sh
+          CFG_FILE="main/boards/bread-compact-wifi-lcd/config.h"
+          sed -i 's/#define DISPLAY_MOSI_PIN.*/#define DISPLAY_MOSI_PIN GPIO_NUM_12/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_CLK_PIN.*/#define DISPLAY_CLK_PIN GPIO_NUM_10/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_CS_PIN.*/#define DISPLAY_CS_PIN GPIO_NUM_9/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_DC_PIN.*/#define DISPLAY_DC_PIN GPIO_NUM_11/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_RST_PIN.*/#define DISPLAY_RST_PIN GPIO_NUM_7/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_BACKLIGHT_PIN.*/#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_46/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_WIDTH.*/#define DISPLAY_WIDTH 240/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_HEIGHT.*/#define DISPLAY_HEIGHT 296/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_INVERT_COLOR.*/#define DISPLAY_INVERT_COLOR false/' "$CFG_FILE"
+          python3 -c '
+          p = "main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc"
+          s = open(p).read()
+          inc = """#include <esp_log.h>
+          #include <driver/rtc_io.h>
+          extern "C" {
+          #include "../waveshare/esp32-s3-audio-board/esp_lcd_jd9853.h"
+          }"""
+          s = s.replace("#include <esp_log.h>", inc)
+          s = s.replace("esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel)", "esp_lcd_new_panel_jd9853(panel_io, &panel_config, &panel)")
+          s = s.replace("panel_config.bits_per_pixel = 16;", "panel_config.bits_per_pixel = 16;\n        panel_config.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;\n        panel_config.data_endian = LCD_RGB_DATA_ENDIAN_BIG;")
+          s = s.replace("esp_lcd_panel_init(panel);", "esp_lcd_panel_init(panel);\n        esp_lcd_panel_disp_on_off(panel, true);")
+          latch = "int pins[] = {1,2,8,13,14,15,16,17,21,47,48}; for(int x:pins){ gpio_reset_pin((gpio_num_t)x); gpio_set_direction((gpio_num_t)x, GPIO_MODE_OUTPUT); gpio_set_level((gpio_num_t)x, 1); }\n        InitializeSpi();"
+          s = s.replace("InitializeSpi();", latch)
+          open(p, "w").write(s)
+          cm = "main/CMakeLists.txt"
+          c = open(cm).read()
+          c = c.replace("idf_component_register(", "idf_component_register(SRCS \"boards/waveshare/esp32-s3-audio-board/esp_lcd_jd9853.c\" ")
+          open(cm, "w").write(c)
+          '
+          echo "CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD=y" >> sdkconfig.defaults
+          echo "CONFIG_LANGUAGE_IT_IT=y" >> sdkconfig.defaults
+          idf.py set-target esp32s3
+          idf.py build
+          cd build
+          esptool.py --chip esp32s3 merge-bin -o merged-binary.bin @flash_args
+
+      - name: Upload Firmware Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi-italiano-jd9853-on
+          path: build/merged-binary.bin
