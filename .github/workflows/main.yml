@@ -14,9 +14,41 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Read JD9853 and Audio Code
+      - name: Patch XT-ROBOTS3 and Build Italian
         run: |
-          echo "=== LEDONG CODE ==="
-          find main/boards -iname "*ledong*" -exec head -n 120 {} +
-          echo "=== AIPI CODE ==="
-          find main/boards -iname "*aipi*" -exec head -n 120 {} +
+          . $IDF_PATH/export.sh
+          DIR="main/boards/labplus/ledong-v2"
+          # 1. Aggiorna i pin nel file header di configurazione
+          for f in "$DIR"/*.h; do
+            sed -i 's/#define AUDIO_CODEC_I2C_SDA_PIN.*/#define AUDIO_CODEC_I2C_SDA_PIN GPIO_NUM_5/' "$f"
+            sed -i 's/#define AUDIO_CODEC_I2C_SCL_PIN.*/#define AUDIO_CODEC_I2C_SCL_PIN GPIO_NUM_6/' "$f"
+            sed -i 's/#define LCD_MOSI_PIN.*/#define LCD_MOSI_PIN GPIO_NUM_12/' "$f"
+            sed -i 's/#define LCD_SCLK_PIN.*/#define LCD_SCLK_PIN GPIO_NUM_10/' "$f"
+            sed -i 's/#define LCD_CS_PIN.*/#define LCD_CS_PIN GPIO_NUM_9/' "$f"
+            sed -i 's/#define LCD_DC_PIN.*/#define LCD_DC_PIN GPIO_NUM_11/' "$f"
+            sed -i 's/#define LCD_RST_PIN.*/#define LCD_RST_PIN GPIO_NUM_7/' "$f"
+            sed -i 's/#define DISPLAY_BACKLIGHT_PIN.*/#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_46/' "$f"
+            sed -i 's/#define DISPLAY_WIDTH.*/#define DISPLAY_WIDTH 240/' "$f"
+            sed -i 's/#define DISPLAY_HEIGHT.*/#define DISPLAY_HEIGHT 296/' "$f"
+          done
+          # 2. Rimuove il crash STM8, attiva Reset LCD su GPIO 7 e accende Power Latch (GPIO 14 e 39)
+          python3 -c '
+          p = "main/boards/labplus/ledong-v2/labplus_ledong_v2.cc"
+          s = open(p).read()
+          s = s.replace("panel_config.reset_gpio_num = GPIO_NUM_NC;", "panel_config.reset_gpio_num = GPIO_NUM_7;")
+          s = s.replace("#if CONFIG_BOARD_TYPE_LABPLUS_LEDONG_V2", "#if 0")
+          s = s.replace("InitializeI2c();", "gpio_set_direction(GPIO_NUM_14, GPIO_MODE_OUTPUT); gpio_set_level(GPIO_NUM_14, 1); gpio_set_direction(GPIO_NUM_39, GPIO_MODE_OUTPUT); gpio_set_level(GPIO_NUM_39, 1);\n        InitializeI2c();")
+          open(p, "w").write(s)
+          '
+          echo "CONFIG_BOARD_TYPE_LABPLUS_LEDONG_V2=y" >> sdkconfig.defaults
+          echo "CONFIG_LANGUAGE_IT_IT=y" >> sdkconfig.defaults
+          idf.py set-target esp32s3
+          idf.py build
+          cd build
+          esptool.py --chip esp32s3 merge-bin -o merged-binary.bin @flash_args
+
+      - name: Upload Firmware Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi-italiano-xtrobots3-final
+          path: build/merged-binary.bin
