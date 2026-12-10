@@ -14,29 +14,9 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Configure XT-ROBOTS3 and Build Italian
+      - name: Read JD9853 and Audio Code
         run: |
-          . $IDF_PATH/export.sh
-          CFG_FILE="main/boards/bread-compact-wifi-lcd/config.h"
-          sed -i 's/#define DISPLAY_MOSI_PIN.*/#define DISPLAY_MOSI_PIN GPIO_NUM_12/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_CLK_PIN.*/#define DISPLAY_CLK_PIN GPIO_NUM_10/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_CS_PIN.*/#define DISPLAY_CS_PIN GPIO_NUM_9/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_DC_PIN.*/#define DISPLAY_DC_PIN GPIO_NUM_11/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_RST_PIN.*/#define DISPLAY_RST_PIN GPIO_NUM_7/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_BACKLIGHT_PIN.*/#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_46/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_WIDTH.*/#define DISPLAY_WIDTH 240/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_HEIGHT.*/#define DISPLAY_HEIGHT 296/' "$CFG_FILE"
-          cat "$CFG_FILE"
-          echo "CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD=y" >> sdkconfig.defaults
-          echo "CONFIG_LCD_ST7789_240X296=y" >> sdkconfig.defaults
-          echo "CONFIG_LANGUAGE_IT_IT=y" >> sdkconfig.defaults
-          idf.py set-target esp32s3
-          idf.py build
-          cd build
-          esptool.py --chip esp32s3 merge-bin -o merged-binary.bin @flash_args
-
-      - name: Upload Firmware Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: xiaozhi-italiano-xtrobots3
-          path: build/merged-binary.bin
+          echo "=== LEDONG_V2 CODE ==="
+          cat main/boards/labplus/ledong_v2/*.cc
+          echo "=== AIPI_LITE CODE ==="
+          cat main/boards/xorigin/aipi-lite/*.cc | head -n 90
