@@ -7,36 +7,31 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container:
-      image: espressif/idf:v5.4
+      image: espressif/idf:release-v6.1
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Inspect and Build
+      - name: Configure and Build
         run: |
-          echo "=== STRUTTURA REPOSITORY ==="
-          find . -maxdepth 3 -not -path '*/.*'
-          echo "============================"
           . $IDF_PATH/export.sh
-          CMAKE_FILE=$(find . -name "CMakeLists.txt" -exec grep -l "project(" {} + | head -n 1)
-          if [ -n "$CMAKE_FILE" ]; then
-            PROJ_DIR=$(dirname "$CMAKE_FILE")
-            echo "Compilazione ESP-IDF in: $PROJ_DIR"
-            cd "$PROJ_DIR"
-            echo 'CONFIG_LANGUAGE_IT_IT=y' >> sdkconfig.defaults
-            echo 'CONFIG_BOARD_TYPE_ESP_BOX_3=y' >> sdkconfig.defaults
+          echo 'CONFIG_LANGUAGE_IT_IT=y' >> sdkconfig.defaults
+          echo 'CONFIG_BOARD_TYPE_ESP_BOX_3=y' >> sdkconfig.defaults
+          if [ -f "scripts/release.py" ]; then
+            python3 scripts/release.py esp-box-3
+          else
+            export CONFIG=esp-box-3
             idf.py set-target esp32s3
             idf.py build
-            esptool.py --chip esp32s3 merge_bin -o "$GITHUB_WORKSPACE/merged-binary.bin" @build/flash_args
-          else
-            echo "Nessun progetto ESP-IDF standard trovato. Controlla l'elenco sopra."
-            exit 1
+            esptool.py --chip esp32s3 merge_bin -o build/merged-binary.bin @build/flash_args
           fi
 
       - name: Upload Firmware Artifact
         uses: actions/upload-artifact@v4
         with:
           name: xiaozhi-italiano-esp32s3
-          path: merged-binary.bin
+          path: |
+            build/merged-binary.bin
+            releases/*.zip
