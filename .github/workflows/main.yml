@@ -14,7 +14,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build Complete XT-ROBOTS3 Italian
+      - name: Build True LEDONG JD9853 Italian
         run: |
           . $IDF_PATH/export.sh
           CFG_FILE="main/boards/bread-compact-wifi-lcd/config.h"
@@ -33,7 +33,7 @@ jobs:
           inc = """#include <esp_log.h>
           #include <driver/rtc_io.h>
           extern "C" {
-          #include "../waveshare/esp32-s3-audio-board/esp_lcd_jd9853.h"
+          #include "../labplus/ledong-v2/esp_lcd_jd9853.h"
           }"""
           s = s.replace("#include <esp_log.h>", inc)
           s = s.replace("esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel)", "esp_lcd_new_panel_jd9853(panel_io, &panel_config, &panel)")
@@ -44,7 +44,7 @@ jobs:
           open(p, "w").write(s)
           cm = "main/CMakeLists.txt"
           c = open(cm).read()
-          c = c.replace("idf_component_register(", "idf_component_register(SRCS \"boards/waveshare/esp32-s3-audio-board/esp_lcd_jd9853.c\" ")
+          c = c.replace("idf_component_register(", "idf_component_register(SRCS \"boards/labplus/ledong-v2/esp_lcd_jd9853.c\" ")
           open(cm, "w").write(c)
           '
           echo "CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD=y" >> sdkconfig.defaults
@@ -57,5 +57,5 @@ jobs:
       - name: Upload Firmware Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: xiaozhi-italiano-jd9853-on
+          name: xiaozhi-italiano-ledong-jd9853
           path: build/merged-binary.bin
