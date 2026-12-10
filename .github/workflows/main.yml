@@ -29,7 +29,15 @@ jobs:
           python3 -c '
           p = "main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc"
           s = open(p).read()
-          s = s.replace("#include <esp_log.h>", "#include <esp_log.h>\n#include <driver/rtc_io.h>\n#include \"../waveshare/esp32-s3-audio-board/esp_lcd_jd9853.h\"\n#include \"../waveshare/esp32-s3-audio-board/esp_lcd_jd9853.c\"")
+          inc = """#include <esp_log.h>
+          #include <driver/rtc_io.h>
+          #pragma GCC diagnostic push
+          #pragma GCC diagnostic ignored "-Wnarrowing"
+          #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+          #include "../waveshare/esp32-s3-audio-board/esp_lcd_jd9853.h"
+          #include "../waveshare/esp32-s3-audio-board/esp_lcd_jd9853.c"
+          #pragma GCC diagnostic pop"""
+          s = s.replace("#include <esp_log.h>", inc)
           s = s.replace("esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel)", "esp_lcd_new_panel_jd9853(panel_io, &panel_config, &panel)")
           s = s.replace("panel_config.bits_per_pixel = 16;", "panel_config.bits_per_pixel = 16;\n        panel_config.data_endian = LCD_RGB_DATA_ENDIAN_BIG;")
           latch = "int pins[] = {1,2,8,13,14,15,16,17,21,38,39,40,41,42,47,48}; for(int x:pins){ gpio_reset_pin((gpio_num_t)x); gpio_set_direction((gpio_num_t)x, GPIO_MODE_OUTPUT); gpio_set_level((gpio_num_t)x, 1); }\n        InitializeSpi();"
