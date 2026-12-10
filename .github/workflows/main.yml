@@ -18,15 +18,9 @@ jobs:
         run: |
           . $IDF_PATH/export.sh
           echo 'CONFIG_LANGUAGE_IT_IT=y' >> sdkconfig.defaults
-          echo 'CONFIG_BOARD_TYPE_ESP_BOX_3=y' >> sdkconfig.defaults
-          if [ -f "scripts/release.py" ]; then
-            python3 scripts/release.py esp-box-3
-          else
-            export CONFIG=esp-box-3
-            idf.py set-target esp32s3
-            idf.py build
-            esptool.py --chip esp32s3 merge_bin -o build/merged-binary.bin @build/flash_args
-          fi
+          BOARD=$(grep -oE '[a-zA-Z0-9_-]*box-3[a-zA-Z0-9_-]*' main/CMakeLists.txt | head -n 1)
+          echo "Scheda trovata: $BOARD"
+          python3 scripts/build.py "$BOARD"
 
       - name: Upload Firmware Artifact
         uses: actions/upload-artifact@v4
