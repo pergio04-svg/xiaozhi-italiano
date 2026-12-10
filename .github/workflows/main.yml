@@ -14,14 +14,21 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Configure Pins and Build Italian
+      - name: Configure XT-ROBOTS3 and Build Italian
         run: |
           . $IDF_PATH/export.sh
-          echo "=== FILE IN LEDONG_V2 ==="
-          head -n 60 main/boards/labplus/ledong_v2/* 2>/dev/null || true
-          BOARD_CFG=$(grep -oE 'BOARD_TYPE_[A-Z0-9_]*LEDONG_V2[A-Z0-9_]*' main/Kconfig.projbuild | head -n 1)
-          echo "Scheda trovata: CONFIG_${BOARD_CFG}=y"
-          echo "CONFIG_${BOARD_CFG}=y" >> sdkconfig.defaults
+          CFG_FILE="main/boards/bread-compact-wifi-lcd/config.h"
+          sed -i 's/#define DISPLAY_MOSI_PIN.*/#define DISPLAY_MOSI_PIN GPIO_NUM_12/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_CLK_PIN.*/#define DISPLAY_CLK_PIN GPIO_NUM_10/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_CS_PIN.*/#define DISPLAY_CS_PIN GPIO_NUM_9/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_DC_PIN.*/#define DISPLAY_DC_PIN GPIO_NUM_11/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_RST_PIN.*/#define DISPLAY_RST_PIN GPIO_NUM_7/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_BACKLIGHT_PIN.*/#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_46/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_WIDTH.*/#define DISPLAY_WIDTH 240/' "$CFG_FILE"
+          sed -i 's/#define DISPLAY_HEIGHT.*/#define DISPLAY_HEIGHT 296/' "$CFG_FILE"
+          cat "$CFG_FILE"
+          echo "CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD=y" >> sdkconfig.defaults
+          echo "CONFIG_LCD_ST7789_240X296=y" >> sdkconfig.defaults
           echo "CONFIG_LANGUAGE_IT_IT=y" >> sdkconfig.defaults
           idf.py set-target esp32s3
           idf.py build
@@ -31,5 +38,5 @@ jobs:
       - name: Upload Firmware Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: xiaozhi-italiano-jd9853
+          name: xiaozhi-italiano-xtrobots3
           path: build/merged-binary.bin
