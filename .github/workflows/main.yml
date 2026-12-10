@@ -17,8 +17,6 @@ jobs:
       - name: Build True JD9853 Italian
         run: |
           . $IDF_PATH/export.sh
-          # Prende il driver JD9853 da ledong-v2 e lo mette in bread-compact-wifi-lcd
-          cp main/boards/labplus/ledong-v2/esp_lcd_jd9853* main/boards/bread-compact-wifi-lcd/ 2>/dev/null || true
           CFG_FILE="main/boards/bread-compact-wifi-lcd/config.h"
           sed -i 's/#define DISPLAY_MOSI_PIN.*/#define DISPLAY_MOSI_PIN GPIO_NUM_12/' "$CFG_FILE"
           sed -i 's/#define DISPLAY_CLK_PIN.*/#define DISPLAY_CLK_PIN GPIO_NUM_10/' "$CFG_FILE"
@@ -31,17 +29,12 @@ jobs:
           python3 -c '
           p = "main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc"
           s = open(p).read()
-          s = s.replace("#include <esp_log.h>", "#include <esp_log.h>\n#include <driver/rtc_io.h>\n#include \"esp_lcd_jd9853.h\"")
+          s = s.replace("#include <esp_log.h>", "#include <esp_log.h>\n#include <driver/rtc_io.h>\n#include <esp_lcd_jd9853.h>")
           s = s.replace("esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel)", "esp_lcd_new_panel_jd9853(panel_io, &panel_config, &panel)")
           s = s.replace("panel_config.bits_per_pixel = 16;", "panel_config.bits_per_pixel = 16;\n        panel_config.data_endian = LCD_RGB_DATA_ENDIAN_BIG;")
           latch = "int pins[] = {1,2,8,13,14,15,16,17,21,38,39,40,41,42,47,48}; for(int x:pins){ gpio_reset_pin((gpio_num_t)x); gpio_set_direction((gpio_num_t)x, GPIO_MODE_OUTPUT); gpio_set_level((gpio_num_t)x, 1); }\n        InitializeSpi();"
           s = s.replace("InitializeSpi();", latch)
           open(p, "w").write(s)
-          cm = "main/boards/bread-compact-wifi-lcd/CMakeLists.txt"
-          c = open(cm).read()
-          if "esp_lcd_jd9853" not in c and __import__("os").path.exists("main/boards/bread-compact-wifi-lcd/esp_lcd_jd9853.c"):
-              c = c.replace("SRCS", "SRCS \"esp_lcd_jd9853.c\"")
-              open(cm, "w").write(c)
           '
           echo "CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD=y" >> sdkconfig.defaults
           echo "CONFIG_LANGUAGE_IT_IT=y" >> sdkconfig.defaults
