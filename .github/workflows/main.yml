@@ -16,7 +16,7 @@ jobs:
 
       - name: Read JD9853 and Audio Code
         run: |
-          echo "=== LEDONG_V2 CODE ==="
-          cat main/boards/labplus/ledong_v2/*.cc
-          echo "=== AIPI_LITE CODE ==="
-          cat main/boards/xorigin/aipi-lite/*.cc | head -n 90
+          echo "=== LEDONG CODE ==="
+          find main/boards -iname "*ledong*" -exec head -n 120 {} +
+          echo "=== AIPI CODE ==="
+          find main/boards -iname "*aipi*" -exec head -n 120 {} +
