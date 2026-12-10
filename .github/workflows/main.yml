@@ -14,10 +14,9 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Find Matching Board
+      - name: Check Pin Configs
         run: |
-          echo "=== SCHEDE CON JD9853 ==="
-          grep -rn -i "jd9853" main/boards/ || true
-          echo "=== SCHEDE CON CST816 E SDA=5 SCL=6 ==="
-          grep -rn "GPIO_NUM_5" main/boards/ | grep -i "sda\|i2c" || true
-          echo "=========================="
+          echo "=== LEDONG V2 CONFIG ==="
+          cat main/boards/labplus/ledong_v2/config.h
+          echo "=== AIPI LITE CONFIG ==="
+          cat main/boards/xorigin/aipi-lite/config.h
