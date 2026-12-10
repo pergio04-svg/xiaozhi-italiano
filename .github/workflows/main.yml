@@ -14,9 +14,22 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Check Pin Configs
+      - name: Configure Pins and Build Italian
         run: |
-          echo "=== LEDONG V2 CONFIG ==="
-          cat main/boards/labplus/ledong_v2/config.h
-          echo "=== AIPI LITE CONFIG ==="
-          cat main/boards/xorigin/aipi-lite/config.h
+          . $IDF_PATH/export.sh
+          echo "=== FILE IN LEDONG_V2 ==="
+          head -n 60 main/boards/labplus/ledong_v2/* 2>/dev/null || true
+          BOARD_CFG=$(grep -oE 'BOARD_TYPE_[A-Z0-9_]*LEDONG_V2[A-Z0-9_]*' main/Kconfig.projbuild | head -n 1)
+          echo "Scheda trovata: CONFIG_${BOARD_CFG}=y"
+          echo "CONFIG_${BOARD_CFG}=y" >> sdkconfig.defaults
+          echo "CONFIG_LANGUAGE_IT_IT=y" >> sdkconfig.defaults
+          idf.py set-target esp32s3
+          idf.py build
+          cd build
+          esptool.py --chip esp32s3 merge-bin -o merged-binary.bin @flash_args
+
+      - name: Upload Firmware Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi-italiano-jd9853
+          path: build/merged-binary.bin
