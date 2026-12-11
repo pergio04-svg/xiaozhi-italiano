@@ -14,64 +14,8 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build True LEDONG VendorConfig JD9853
+      - name: Inspect JD9853 Init and Build
         run: |
-          . $IDF_PATH/export.sh
-          CFG_FILE="main/boards/bread-compact-wifi-lcd/config.h"
-          sed -i 's/#define DISPLAY_MOSI_PIN.*/#define DISPLAY_MOSI_PIN GPIO_NUM_12/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_CLK_PIN.*/#define DISPLAY_CLK_PIN GPIO_NUM_10/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_CS_PIN.*/#define DISPLAY_CS_PIN GPIO_NUM_9/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_DC_PIN.*/#define DISPLAY_DC_PIN GPIO_NUM_11/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_RST_PIN.*/#define DISPLAY_RST_PIN GPIO_NUM_7/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_BACKLIGHT_PIN.*/#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_46/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_WIDTH.*/#define DISPLAY_WIDTH 240/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_HEIGHT.*/#define DISPLAY_HEIGHT 296/' "$CFG_FILE"
-          sed -i 's/#define DISPLAY_INVERT_COLOR.*/#define DISPLAY_INVERT_COLOR false/' "$CFG_FILE"
-          python3 -c '
-          # Estrae la tabella esatta di inizializzazione JD9853 da labplus_ledong_v2.cc
-          ledong = open("main/boards/labplus/ledong-v2/labplus_ledong_v2.cc").read()
-          s_idx = ledong.find("static const jd9853_lcd_init_cmd_t")
-          e_idx = ledong.find("};", s_idx) + 2
-          cmd_table = ledong[s_idx:e_idx] if s_idx != -1 else ""
-          tbl_name = cmd_table.split("[")[0].split()[-1] if cmd_table else ""
-
-          p = "main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc"
-          s = open(p).read()
-          inc = """#include <esp_log.h>
-          #include <driver/rtc_io.h>
-          extern "C" {
-          #include "../waveshare/esp32-s3-audio-board/esp_lcd_jd9853.h"
-          }
-          """ + cmd_table
-          s = s.replace("#include <esp_log.h>", inc)
-          if tbl_name:
-              vcfg = f"""jd9853_vendor_config_t vendor_config = {{
-                  .init_cmds = {tbl_name},
-                  .init_cmds_size = sizeof({tbl_name}) / sizeof(jd9853_lcd_init_cmd_t),
-              }};
-              panel_config.vendor_config = &vendor_config;
-              panel_config.bits_per_pixel = 16;"""
-              s = s.replace("panel_config.bits_per_pixel = 16;", vcfg)
-          s = s.replace("esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel)", "esp_lcd_new_panel_jd9853(panel_io, &panel_config, &panel)")
-          s = s.replace("esp_lcd_panel_init(panel);", "esp_lcd_panel_init(panel);\n        esp_lcd_panel_disp_on_off(panel, true);")
-          latch = "int pins[] = {1,2,14,15,21,47,48}; for(int x:pins){ gpio_reset_pin((gpio_num_t)x); gpio_set_direction((gpio_num_t)x, GPIO_MODE_OUTPUT); gpio_set_level((gpio_num_t)x, 1); }\n        InitializeSpi();"
-          s = s.replace("InitializeSpi();", latch)
-          open(p, "w").write(s)
-
-          cm = "main/CMakeLists.txt"
-          c = open(cm).read()
-          c = c.replace("set(SOURCES", "set(SOURCES \"boards/waveshare/esp32-s3-audio-board/esp_lcd_jd9853.c\"")
-          open(cm, "w").write(c)
-          '
-          echo "CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD=y" >> sdkconfig.defaults
-          echo "CONFIG_LANGUAGE_IT_IT=y" >> sdkconfig.defaults
-          idf.py set-target esp32s3
-          idf.py build
-          cd build
-          esptool.py --chip esp32s3 merge-bin -o merged-binary.bin @flash_args
-
-      - name: Upload Firmware Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: xiaozhi-italiano-jd9853-vendor
-          path: build/merged-binary.bin
+          echo "=== VERA INIZIALIZZAZIONE JD9853 IN LEDONG_V2 ==="
+          tail -n 90 main/boards/labplus/ledong-v2/labplus_ledong_v2.cc
+          echo "==============================================="
