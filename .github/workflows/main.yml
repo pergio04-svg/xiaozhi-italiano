@@ -1,4 +1,4 @@
-name: Build Xioe italiano - volume e WiFi V11
+name: Build Xioe italiano - grafica animata V12
 
 on:
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
           b=s.index('    const jd9853_lcd_init_cmd_t *init_cmds = NULL;',a)
           s=s[:a]+ '    // The Xioe-specific vendor sequence includes sleep-out and pixel format.\n'+s[b:]
           p.write_text(s)
-          (board/'config.json').write_text(json.dumps({'type':'xioe-jd9853-test','target':'esp32s3','builds':[{'name':'xioe-jd9853-test','sdkconfig_append':['CONFIG_WAKE_WORD_DISABLED=y','CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y','CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y','CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING=n','CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y']} ]},indent=4)+'\n')
+          (board/'config.json').write_text(json.dumps({'type':'xioe-jd9853-test','target':'esp32s3','builds':[{'name':'xioe-jd9853-test','sdkconfig_append':['CONFIG_WAKE_WORD_DISABLED=y','CONFIG_USE_DEFAULT_MESSAGE_STYLE=y','CONFIG_USE_WECHAT_MESSAGE_STYLE=n','CONFIG_USE_MULTILINE_CHAT_MESSAGE=n','CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y','CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y','CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING=n','CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y']} ]},indent=4)+'\n')
           (board/'config.h').write_text('''#pragma once
           #include <driver/gpio.h>
           // Display pin roles decoded from factory SPI log call: MOSI7 RST12 SCLK10 CS9 DC11 BL46.
@@ -91,6 +91,251 @@ jobs:
               .init_cmds_size = sizeof(panel_init) / sizeof(panel_init[0]),
           };
           }
+
+          // Xioe original animated face. Uses the existing LVGL SPI driver and status UI.
+          class XioeFaceDisplay : public SpiLcdDisplay {
+              enum class Mood { Neutral, Happy, Sad, Angry, Surprised, Sleepy, Love, Error };
+              Mood mood_ = Mood::Neutral;
+              lv_timer_t* face_timer_ = nullptr;
+              lv_obj_t* eyes_[2] = {};
+              lv_obj_t* glints_[2] = {};
+              lv_obj_t* cheeks_[2] = {};
+              lv_obj_t* mouth_ = nullptr;
+              lv_obj_t* smile_[5] = {};
+              lv_obj_t* wave_[7] = {};
+              lv_obj_t* hint_ = nullptr;
+              lv_obj_t* face_ = nullptr;
+              int previous_scene_ = -1;
+              int previous_frame_ = -1;
+              int previous_blink_ = -1;
+              uint32_t previous_color_ = 0;
+
+              static lv_obj_t* Shape(lv_obj_t* parent, int x, int y, int w, int h, uint32_t color) {
+                  auto* obj = lv_obj_create(parent);
+                  lv_obj_remove_style_all(obj);
+                  lv_obj_set_pos(obj, x, y);
+                  lv_obj_set_size(obj, w, h);
+                  lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
+                  lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+                  lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
+                  lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+                  lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+                  return obj;
+              }
+
+              static void Visible(lv_obj_t* obj, bool show) {
+                  if (show) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+                  else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+              }
+
+              static void Place(lv_obj_t* obj, int x, int y, int w, int h) {
+                  lv_obj_set_pos(obj, x, y);
+                  lv_obj_set_size(obj, w, h);
+              }
+
+              void ApplyPalette() {
+                  const auto bg = lv_color_hex(0x080D16);
+                  const auto fg = lv_color_hex(0xD5E4F0);
+                  lv_obj_set_style_bg_color(lv_screen_active(), bg, 0);
+                  lv_obj_set_style_bg_image_src(container_, nullptr, 0);
+                  lv_obj_set_style_bg_color(container_, bg, 0);
+                  lv_obj_set_style_bg_color(top_bar_, bg, 0);
+                  lv_obj_set_style_bg_opa(top_bar_, LV_OPA_COVER, 0);
+                  lv_obj_set_style_bg_color(bottom_bar_, lv_color_hex(0x101C29), 0);
+                  lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_COVER, 0);
+                  for (auto* label : {network_label_, status_label_, notification_label_,
+                                      battery_label_, mute_label_, chat_message_label_}) {
+                      if (label) lv_obj_set_style_text_color(label, fg, 0);
+                  }
+              }
+
+              void RenderFace() {
+                  if (!face_ || lv_obj_has_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN)) return;
+                  const auto state = Application::GetInstance().GetDeviceState();
+                  const uint32_t tick = lv_tick_get();
+                  const bool talking = state == kDeviceStateSpeaking || state == kDeviceStateNotifying;
+                  const bool listening = state == kDeviceStateListening;
+                  const bool busy = state == kDeviceStateStarting || state == kDeviceStateConnecting ||
+                                    state == kDeviceStateActivating || state == kDeviceStateUpgrading ||
+                                    state == kDeviceStateWifiConfiguring;
+                  const bool sleeping = mood_ == Mood::Sleepy && !talking && !listening && !busy;
+                  const bool blink = !sleeping && (tick % 4600u < 180u);
+                  int frame = (talking || listening || busy) ? (tick / 125u) % 8u : 0;
+                  int scene = static_cast<int>(state) * 16 + static_cast<int>(mood_);
+                  if (scene == previous_scene_ && frame == previous_frame_ &&
+                      int(blink) == previous_blink_) return;
+                  const bool changed = scene != previous_scene_;
+                  previous_scene_ = scene;
+                  previous_frame_ = frame;
+                  previous_blink_ = blink;
+
+                  uint32_t color = 0x55E4FF;
+                  const char* hint = "Tocca per parlare";
+                  if (busy) {
+                      color = 0xB4A7FF;
+                      hint = state == kDeviceStateWifiConfiguring ? "Configurazione Wi-Fi" :
+                             state == kDeviceStateUpgrading ? "Aggiornamento" : "Connessione...";
+                  } else if (listening) {
+                      color = 0x5CF5A7;
+                      hint = "Ti ascolto...";
+                  } else if (talking) {
+                      color = 0xFFD363;
+                      hint = "Sto parlando";
+                  } else if (sleeping) {
+                      color = 0xA69CFF;
+                      hint = "Riposo";
+                  } else if (mood_ == Mood::Happy) color = 0xFFD363;
+                  else if (mood_ == Mood::Sad) color = 0x88A8FF;
+                  else if (mood_ == Mood::Angry || mood_ == Mood::Error) color = 0xFF706C;
+                  else if (mood_ == Mood::Love) color = 0xFF8FBB;
+                  if (state == kDeviceStateFatalError || mood_ == Mood::Error) {
+                      color = 0xFF706C;
+                      hint = "Attenzione";
+                  }
+
+                  const bool happy = mood_ == Mood::Happy || mood_ == Mood::Love;
+                  const bool sad = mood_ == Mood::Sad;
+                  const bool surprised = mood_ == Mood::Surprised;
+                  int eye_h = blink || sleeping ? 8 : happy ? 48 : sad ? 52 : surprised ? 85 : 72;
+                  int eye_w = blink || sleeping ? 66 : surprised ? 68 : 60;
+                  for (int i = 0; i < 2; ++i) {
+                      int center = i == 0 ? 59 : 165;
+                      Place(eyes_[i], center - eye_w / 2, 54 - eye_h / 2, eye_w, eye_h);
+                      Place(glints_[i], center - eye_w / 2 + 13, 54 - eye_h / 2 + 8, 13, 9);
+                      Visible(glints_[i], eye_h > 30);
+                      Visible(cheeks_[i], happy && !busy && !listening);
+                  }
+                  if (changed) lv_label_set_text(hint_, hint);
+                  if (color != previous_color_) {
+                      previous_color_ = color;
+                      for (auto* eye : eyes_) lv_obj_set_style_bg_color(eye, lv_color_hex(color), 0);
+                      lv_obj_set_style_bg_color(mouth_, lv_color_hex(color), 0);
+                      for (auto* dot : smile_) lv_obj_set_style_bg_color(dot, lv_color_hex(color), 0);
+                      for (auto* bar : wave_) lv_obj_set_style_bg_color(bar, lv_color_hex(color), 0);
+                      lv_obj_set_style_text_color(hint_, lv_color_hex(color), 0);
+                  }
+
+                  const bool simple_smile = !listening && !talking && !busy && !sleeping &&
+                                            !sad && !surprised && mood_ != Mood::Angry && mood_ != Mood::Error;
+                  Visible(mouth_, !listening && !simple_smile);
+                  for (auto* dot : smile_) Visible(dot, simple_smile);
+                  for (int i = 0; i < 7; ++i) {
+                      Visible(wave_[i], listening);
+                      if (listening) {
+                          const int heights[] = {6, 12, 24, 35, 18, 30, 12, 8};
+                          int h = heights[(i * 2 + frame) % 8];
+                          Place(wave_[i], 75 + i * 11, 111 - h / 2, 6, h);
+                      }
+                  }
+                  if (talking) {
+                      const int heights[] = {10, 23, 16, 34, 20, 12, 28, 17};
+                      const int h = heights[frame];
+                      Place(mouth_, 93, 111 - h / 2, 38, h);
+                  } else if (sleeping || surprised) {
+                      Place(mouth_, 101, 100, 22, 24);
+                  } else if (busy) {
+                      int w = 12 + (frame < 4 ? frame : 7 - frame) * 9;
+                      Place(mouth_, 112 - w / 2, 109, w, 7);
+                  } else {
+                      Place(mouth_, 94, 110, 36, 7);
+                  }
+              }
+
+          public:
+              using SpiLcdDisplay::SpiLcdDisplay;
+
+              ~XioeFaceDisplay() override {
+                  if (face_timer_) {
+                      DisplayLockGuard lock(this);
+                      lv_timer_del(face_timer_);
+                      face_timer_ = nullptr;
+                  }
+              }
+
+              void SetupUI() override {
+                  if (IsSetupUICalled()) return;
+                  SpiLcdDisplay::SetupUI();
+                  DisplayLockGuard lock(this);
+                  if (!lock || !emoji_box_ || !emoji_label_ || !bottom_bar_) return;
+                  ApplyPalette();
+                  lv_obj_remove_flag(lv_screen_active(), LV_OBJ_FLAG_SCROLLABLE);
+                  lv_obj_set_style_pad_left(top_bar_, 22, 0);
+                  lv_obj_set_style_pad_right(top_bar_, 22, 0);
+                  lv_obj_align(top_bar_, LV_ALIGN_TOP_MID, 0, 8);
+                  lv_obj_align(status_bar_, LV_ALIGN_TOP_MID, 0, 8);
+                  lv_label_set_long_mode(notification_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
+                  lv_obj_set_width(notification_label_, 195);
+                  lv_obj_set_width(status_label_, 195);
+                  lv_obj_set_width(bottom_bar_, 256);
+                  lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, -9);
+                  lv_obj_set_style_radius(bottom_bar_, 12, 0);
+                  lv_obj_set_width(chat_message_label_, 238);
+
+                  // Preserve the original preview-image, notification and subtitle mechanisms.
+                  lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+                  lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+                  lv_obj_set_size(emoji_box_, 224, 158);
+                  lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_SCROLLABLE);
+                  lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, -3);
+                  face_ = lv_obj_create(emoji_box_);
+                  lv_obj_remove_style_all(face_);
+                  lv_obj_set_size(face_, 224, 158);
+                  lv_obj_remove_flag(face_, LV_OBJ_FLAG_SCROLLABLE);
+                  lv_obj_remove_flag(face_, LV_OBJ_FLAG_CLICKABLE);
+                  for (int i = 0; i < 2; ++i) {
+                      int center = i == 0 ? 59 : 165;
+                      cheeks_[i] = Shape(face_, center - 12, 94, 24, 8, 0xA24F72);
+                      eyes_[i] = Shape(face_, center - 30, 18, 60, 72, 0x55E4FF);
+                      glints_[i] = Shape(face_, center - 17, 26, 13, 9, 0xEEFCFF);
+                      lv_obj_set_style_bg_opa(glints_[i], LV_OPA_70, 0);
+                  }
+                  mouth_ = Shape(face_, 93, 109, 38, 8, 0x55E4FF);
+                  const int smile_y[] = {106, 112, 115, 112, 106};
+                  for (int i = 0; i < 5; ++i)
+                      smile_[i] = Shape(face_, 89 + i * 9, smile_y[i], 11, 8, 0x55E4FF);
+                  for (int i = 0; i < 7; ++i)
+                      wave_[i] = Shape(face_, 75 + i * 11, 105, 6, 12, 0x5CF5A7);
+
+                  hint_ = lv_label_create(face_);
+                  lv_obj_set_width(hint_, 224);
+                  lv_obj_set_style_text_align(hint_, LV_TEXT_ALIGN_CENTER, 0);
+                  lv_obj_set_style_text_color(hint_, lv_color_hex(0x55E4FF), 0);
+                  lv_obj_align(hint_, LV_ALIGN_BOTTOM_MID, 0, -1);
+                  lv_label_set_text(hint_, "Avvio...");
+                  RenderFace();
+                  face_timer_ = lv_timer_create([](lv_timer_t* timer) {
+                      static_cast<XioeFaceDisplay*>(lv_timer_get_user_data(timer))->RenderFace();
+                  }, 100, this);
+              }
+
+              bool SetEmotion(const char* emotion) override {
+                  if (!emotion) return false;
+                  DisplayLockGuard lock(this);
+                  if (!lock || !face_) return false;
+                  const std::string e(emotion);
+                  bool known = true;
+                  if (e == "happy" || e == "laughing" || e == "funny" || e == "excited" || e == "relaxed")
+                      mood_ = Mood::Happy;
+                  else if (e == "sad" || e == "crying" || e == "disappointed") mood_ = Mood::Sad;
+                  else if (e == "angry" || e == "annoyed") mood_ = Mood::Angry;
+                  else if (e == "surprised" || e == "shocked" || e == "confused") mood_ = Mood::Surprised;
+                  else if (e == "sleepy" || e == "sleeping") mood_ = Mood::Sleepy;
+                  else if (e == "loving" || e == "love" || e == "kissy" || e == "embarrassed") mood_ = Mood::Love;
+                  else if (e == "error" || e == "warning") mood_ = Mood::Error;
+                  else {
+                      mood_ = Mood::Neutral;
+                      known = e == "neutral" || e == "robot_2" || e == "thinking" || e == "gear";
+                  }
+                  RenderFace();
+                  return known;
+              }
+
+              void SetTheme(Theme* theme) override {
+                  SpiLcdDisplay::SetTheme(theme);
+                  DisplayLockGuard lock(this);
+                  if (lock && face_) ApplyPalette();
+              }
+          };
 
           class XioeJd9853Test : public WifiBoard {
           private:
@@ -340,7 +585,7 @@ jobs:
 
               void TouchTask() {
                   vTaskDelay(pdMS_TO_TICKS(3500));
-                  TouchNotify(audio_status_);
+                  if (!audio_ready_) TouchNotify(audio_status_);
                   bool was_pressed = false;
                   bool last_irq = gpio_get_level(GPIO_NUM_3);
                   int64_t last_report = 0;
@@ -509,9 +754,9 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y));
                   ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, DISPLAY_SWAP_XY));
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
-                  display_ = new SpiLcdDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+                  display_ = new XioeFaceDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V11 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V12 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
               }
 
           public:
@@ -614,12 +859,12 @@ jobs:
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
-              ESP_LOGI("XioePower", "V11 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
+              ESP_LOGI("XioePower", "V12 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "V11 GPIO13 HIGH; no timed shutdown");
+              ESP_LOGI("XioePower", "V12 GPIO13 HIGH; no timed shutdown");
           }
           """
           assert s.count('class XioeJd9853Test') == 1
@@ -646,7 +891,7 @@ jobs:
           p.write_text(s.replace(marker,replacement))
           PY
 
-      - name: Build Xioe volume and WiFi, Italian
+      - name: Build Xioe animated face, Italian
         shell: bash
         run: |
           set -eo pipefail
@@ -658,6 +903,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-volume-v11
+          name: xioe-jd9853-italiano-grafica-v12
           path: build/merged-binary.bin
           if-no-files-found: error
