@@ -1,4 +1,4 @@
-name: Build Xioe italiano - test display JD9853
+name: Build Xioe italiano - test alimentazione GPIO13
 
 on:
   workflow_dispatch:
@@ -145,6 +145,49 @@ jobs:
               set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_32)
           '''
           if 'elseif(CONFIG_BOARD_TYPE_XIOE_JD9853_TEST)' not in s: p.write_text(s.replace(marker,addition+marker))
+
+          # Both factory firmware versions call gpio_set_level(13,1) in powerkey initialization
+          # and gpio_set_level(13,0) on shutdown. No other unknown pin is enabled.
+          p=board/'xioe_board.cc'
+          s=p.read_text()
+          s=s.replace('#include <esp_log.h>\n', '#include <esp_log.h>\n#include <esp_timer.h>\n')
+          startup=r"""
+          extern "C" void xioe_board_early_power_hold(void) {
+              constexpr gpio_num_t hold = GPIO_NUM_13;
+              // Preload high before enabling output, avoiding a low glitch.
+              ESP_ERROR_CHECK(gpio_set_level(hold, 1));
+              ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
+              ESP_ERROR_CHECK(gpio_set_level(hold, 1));
+              ESP_LOGI("XioePower", "Factory power hold GPIO13 HIGH");
+              // A diagnostic image has no verified power-button handler. Release the
+              // latch automatically after 90 seconds to avoid leaving battery power held.
+              static esp_timer_handle_t test_timer = nullptr;
+              esp_timer_create_args_t args = {};
+              args.callback = [](void*) {
+                  ESP_LOGI("XioePower", "Diagnostic finished: release GPIO13");
+                  gpio_set_level(GPIO_NUM_13, 0);
+              };
+              args.name = "xioe_test_off";
+              ESP_ERROR_CHECK(esp_timer_create(&args, &test_timer));
+              ESP_ERROR_CHECK(esp_timer_start_once(test_timer, 90ULL * 1000000ULL));
+          }
+          """
+          assert s.count('class XioeJd9853Test') == 1
+          s=s.replace('class XioeJd9853Test', startup+'\nclass XioeJd9853Test')
+          p.write_text(s)
+          p=root/'main/main.cc'; s=p.read_text()
+          marker='extern "C" void app_main(void)\n{\n'
+          assert s.count(marker)==1
+          replacement='''#if CONFIG_BOARD_TYPE_XIOE_JD9853_TEST
+          extern "C" void xioe_board_early_power_hold(void);
+          #endif
+          extern "C" void app_main(void)
+          {
+          #if CONFIG_BOARD_TYPE_XIOE_JD9853_TEST
+              xioe_board_early_power_hold();
+          #endif
+          '''
+          p.write_text(s.replace(marker,replacement))
           PY
 
       - name: Build Xioe display test, Italian
@@ -159,6 +202,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-display
+          name: xioe-jd9853-italiano-test-power13
           path: build/merged-binary.bin
           if-no-files-found: error
