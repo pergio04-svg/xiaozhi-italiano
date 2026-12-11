@@ -1,4 +1,4 @@
-name: Build Xioe italiano - grafica animata V12
+name: Build Xioe italiano - robottino tenero V13
 
 on:
   workflow_dispatch:
@@ -54,7 +54,122 @@ jobs:
           #define DISPLAY_BACKLIGHT_PIN GPIO_NUM_46
           #define DISPLAY_SPI_HZ (50 * 1000 * 1000)
           ''')
+          # Procedural, anti-aliased original artwork, no additional dependencies.
+          import math
+          bg=(16,19,33)
+          ivory=(255,247,233)
+          dark=(20,15,29)
+          rose=(249,129,157)
+          def mix(a,b,t):
+              t=max(0.,min(1.,t))
+              return tuple(round(x+(y-x)*t) for x,y in zip(a,b))
+          def ellipse(x,y,cx,cy,rx,ry):
+              return max(0.,min(1.,(1-math.hypot((x-cx)/rx,(y-cy)/ry))*min(rx,ry)+.5))
+          def stroke(x,y,pts,r):
+              d=1000.
+              for (a,b),(c,d1) in zip(pts,pts[1:]):
+                  dx,dy=c-a,d1-b
+                  t=max(0.,min(1.,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy or 1)))
+                  d=min(d,math.hypot(x-a-dx*t,y-b-dy*t))
+              return max(0.,min(1.,r+.5-d))
+          def arc(cx,cy,rx,ry,start,end,n=20):
+              return [(cx+rx*math.cos(start+(end-start)*i/n),cy+ry*math.sin(start+(end-start)*i/n)) for i in range(n+1)]
+          def eye_pixel(kind,gaze,x,y):
+              if kind in ('blink','sleep','joy'):
+                  pts=arc(40,52,29,12, .15,math.pi-.15) if kind != 'joy' else arc(40,54,30,17,math.pi+.12,2*math.pi-.12)
+                  return mix(bg,ivory,stroke(x,y,pts,3.8))
+              # Eyeball shape, with subtle cream shadow and brown iris/pupil.
+              ex,ey,rx,ry=40,49,35,44
+              if kind=='happy': ey,ry=51,38
+              elif kind=='sad': ey,ry=53,38
+              elif kind=='angry': ey,ry=54,32
+              elif kind=='surprise': ey,ry=48,36
+              if kind=='surprise': ry=46
+              edge=ellipse(x,y,ex,ey,rx,ry)
+              white=mix((225,213,216),ivory, max(0,min(1,(1-abs(y-ey)/ry)*.65+.35)))
+              col=white
+              dx,dy=gaze
+              cx,cy=40+dx,52+dy
+              irx,iry=23,29
+              if kind=='surprise': irx,iry=19,25
+              if kind=='happy' or kind=='sad': iry=25
+              if kind=='angry': iry=23
+              r=math.hypot((x-cx)/irx,(y-cy)/iry)
+              angle=math.atan2((y-cy)/iry,(x-cx)/irx)
+              radial=(1-r)*.25+.35+math.sin(angle*22+r*5)*.045
+              iris=mix((62,37,35),(210,137,68),radial+max(0,(y-cy)/iry)*.37)
+              iris=mix(iris,(69,43,38),max(0,(r-.86)*5))
+              col=mix(col,iris,ellipse(x,y,cx,cy,irx,iry))
+              col=mix(col,dark,ellipse(x,y,cx,cy,irx*.60,iry*.67))
+              col=mix(col,(255,255,255),ellipse(x,y,cx-7,cy-11,7.2,8.2))
+              col=mix(col,(255,229,199),ellipse(x,y,cx+8,cy+10,3.2,3.5))
+              out=mix(bg,col,edge)
+              # Expressive eyebrows, kept inside the sprite.
+              if kind=='sad':
+                  out=mix(out,(225,191,173),stroke(x,y,[(15,14),(27,9),(43,7),(61,15)],2.1))
+              elif kind=='angry':
+                  out=mix(out,(204,148,132),stroke(x,y,[(14,15),(35,20),(64,30)],2.8))
+              return out
+          def mouth_pixel(kind,x,y):
+              if kind in ('smile','grin','sad','line'):
+                  if kind=='line': pts=[(11,17),(37,17)]
+                  elif kind=='sad': pts=arc(24,22,14,9,math.pi+.12,2*math.pi-.12)
+                  else: pts=arc(24,12,16,12 if kind=='grin' else 8,.12,math.pi-.12)
+                  return mix(bg,(255,233,218),stroke(x,y,pts,2.4))
+              ry={'o':10,'talk1':6,'talk2':11,'talk3':15,'yawn':15}[kind]
+              rx={'o':9,'talk1':16,'talk2':17,'talk3':16,'yawn':11}[kind]
+              outer=ellipse(x,y,24,18,rx,ry)
+              inner=ellipse(x,y,24,18,max(1,rx-2.3),max(1,ry-2.3))
+              c=mix((255,222,210),(55,23,44),inner)
+              tongue=ellipse(x,y,24,18+ry*.55,max(2,rx*.62),max(2,ry*.31))
+              c=mix(c,(246,128,154),tongue*inner)
+              return mix(bg,c,outer)
+          def cheek_pixel(x,y):
+              a=ellipse(x,y,19,10,18,8)
+              c=mix((169,70,105),rose,max(0.,1-math.hypot((x-19)/19,(y-10)/10))*.75)
+              for cx in (13,19,25):
+                  c=mix(c,(255,186,190),stroke(x,y,[(cx-2,12),(cx+1,7)],.85)*.65)
+              return mix(bg,c,a*.9)
+          eye_defs=[
+           ('eye_center','normal',(0,0)),('eye_left','normal',(-8,0)),('eye_right','normal',(8,0)),
+           ('eye_up','normal',(0,-7)),('eye_down','normal',(0,6)),
+           ('eye_happy','happy',(1,1)),('eye_sad','sad',(0,6)),('eye_angry','angry',(0,-2)),
+           ('eye_surprise','surprise',(0,0)),('eye_blink','blink',(0,0)),
+           ('eye_sleep','sleep',(0,0)),('eye_joy','joy',(0,0))]
+          mouth_defs=['smile','grin','sad','line','o','talk1','talk2','talk3','yawn']
+          def rgb565(c):
+              return ((c[0]>>3)<<11)|((c[1]>>2)<<5)|(c[2]>>3)
+          def make_sprite(name,w,h,pixel):
+              words=[rgb565(pixel(x+.5,y+.5)) for y in range(h) for x in range(w)]
+              return name,w,h,words
+          def sprites():
+              out=[]
+              for name,kind,gaze in eye_defs:
+                  out.append(make_sprite(name,80,96,lambda x,y:eye_pixel(kind,gaze,x,y)))
+              for kind in mouth_defs:
+                  out.append(make_sprite('mouth_'+kind,48,36,lambda x,y:mouth_pixel(kind,x,y)))
+              out.append(make_sprite('cheek',38,20,cheek_pixel))
+              return out
+          def write_art(path):
+              lines=['#pragma once','#include <lvgl.h>','namespace XioeArt {',
+              'inline lv_image_dsc_t descriptor(const uint16_t* pixels, unsigned w, unsigned h) {',
+              '    lv_image_dsc_t d{};',
+              '    d.header.magic = LV_IMAGE_HEADER_MAGIC;',
+              '    d.header.cf = LV_COLOR_FORMAT_RGB565;',
+              '    d.header.w = w; d.header.h = h; d.header.stride = w*2;',
+              '    d.data_size = w*h*2; d.data = reinterpret_cast<const uint8_t*>(pixels);',
+              '    return d;',
+              '}']
+              for name,w,h,words in sprites():
+                  lines.append('alignas(4) static const uint16_t '+name+'_pixels[] = {')
+                  for i in range(0,len(words),16):
+                      lines.append('    '+','.join('0x%04x'%v for v in words[i:i+16])+',')
+                  lines.extend(['};','static const lv_image_dsc_t '+name+' = descriptor('+name+'_pixels, '+str(w)+', '+str(h)+');'])
+              lines.append('}')
+              path.write_text('\n'.join(lines)+'\n')
+          write_art(board/'xioe_face_art.h')
           (board/'xioe_board.cc').write_text(r'''#include "wifi_board.h"
+          #include "xioe_face_art.h"
           #include "codecs/dummy_audio_codec.h"
           #include "codecs/es8311_audio_codec.h"
           #include "codecs/box_audio_codec.h"
@@ -92,56 +207,57 @@ jobs:
           };
           }
 
-          // Xioe original animated face. Uses the existing LVGL SPI driver and status UI.
+          // Original Xioe pet artwork, drawn as compact RGB565 sprites in flash.
           class XioeFaceDisplay : public SpiLcdDisplay {
               enum class Mood { Neutral, Happy, Sad, Angry, Surprised, Sleepy, Love, Error };
               Mood mood_ = Mood::Neutral;
               lv_timer_t* face_timer_ = nullptr;
               lv_obj_t* eyes_[2] = {};
-              lv_obj_t* glints_[2] = {};
               lv_obj_t* cheeks_[2] = {};
               lv_obj_t* mouth_ = nullptr;
-              lv_obj_t* smile_[5] = {};
-              lv_obj_t* wave_[7] = {};
               lv_obj_t* hint_ = nullptr;
               lv_obj_t* face_ = nullptr;
-              int previous_scene_ = -1;
-              int previous_frame_ = -1;
-              int previous_blink_ = -1;
+              const lv_image_dsc_t* current_eye_[2] = {};
+              const lv_image_dsc_t* current_mouth_ = nullptr;
+              const char* previous_hint_ = nullptr;
               uint32_t previous_color_ = 0;
+              uint32_t touch_tick_ = 0;
+              bool touched_ = false;
 
-              static lv_obj_t* Shape(lv_obj_t* parent, int x, int y, int w, int h, uint32_t color) {
-                  auto* obj = lv_obj_create(parent);
-                  lv_obj_remove_style_all(obj);
+              static lv_obj_t* Sprite(lv_obj_t* parent, const lv_image_dsc_t* art, int x, int y) {
+                  auto* obj = lv_image_create(parent);
+                  lv_image_set_src(obj, art);
                   lv_obj_set_pos(obj, x, y);
-                  lv_obj_set_size(obj, w, h);
-                  lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
-                  lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
-                  lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
                   lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
                   lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
                   return obj;
               }
 
-              static void Visible(lv_obj_t* obj, bool show) {
-                  if (show) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
-                  else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+              static void SetSprite(lv_obj_t* obj, const lv_image_dsc_t*& previous,
+                                    const lv_image_dsc_t* next) {
+                  if (previous != next) {
+                      lv_image_set_src(obj, next);
+                      previous = next;
+                  }
               }
 
-              static void Place(lv_obj_t* obj, int x, int y, int w, int h) {
-                  lv_obj_set_pos(obj, x, y);
-                  lv_obj_set_size(obj, w, h);
+              static void Visible(lv_obj_t* obj, bool show) {
+                  const bool hidden = lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN);
+                  if (show == hidden) {
+                      if (show) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+                      else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+                  }
               }
 
               void ApplyPalette() {
-                  const auto bg = lv_color_hex(0x080D16);
-                  const auto fg = lv_color_hex(0xD5E4F0);
+                  const auto bg = lv_color_hex(0x101321);
+                  const auto fg = lv_color_hex(0xF5E9DE);
                   lv_obj_set_style_bg_color(lv_screen_active(), bg, 0);
                   lv_obj_set_style_bg_image_src(container_, nullptr, 0);
                   lv_obj_set_style_bg_color(container_, bg, 0);
                   lv_obj_set_style_bg_color(top_bar_, bg, 0);
                   lv_obj_set_style_bg_opa(top_bar_, LV_OPA_COVER, 0);
-                  lv_obj_set_style_bg_color(bottom_bar_, lv_color_hex(0x101C29), 0);
+                  lv_obj_set_style_bg_color(bottom_bar_, lv_color_hex(0x242337), 0);
                   lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_COVER, 0);
                   for (auto* label : {network_label_, status_label_, notification_label_,
                                       battery_label_, mute_label_, chat_message_label_}) {
@@ -150,6 +266,7 @@ jobs:
               }
 
               void RenderFace() {
+                  using namespace XioeArt;
                   if (!face_ || lv_obj_has_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN)) return;
                   const auto state = Application::GetInstance().GetDeviceState();
                   const uint32_t tick = lv_tick_get();
@@ -159,85 +276,71 @@ jobs:
                                     state == kDeviceStateActivating || state == kDeviceStateUpgrading ||
                                     state == kDeviceStateWifiConfiguring;
                   const bool sleeping = mood_ == Mood::Sleepy && !talking && !listening && !busy;
-                  const bool blink = !sleeping && (tick % 4600u < 180u);
-                  int frame = (talking || listening || busy) ? (tick / 125u) % 8u : 0;
-                  int scene = static_cast<int>(state) * 16 + static_cast<int>(mood_);
-                  if (scene == previous_scene_ && frame == previous_frame_ &&
-                      int(blink) == previous_blink_) return;
-                  const bool changed = scene != previous_scene_;
-                  previous_scene_ = scene;
-                  previous_frame_ = frame;
-                  previous_blink_ = blink;
-
-                  uint32_t color = 0x55E4FF;
+                  const bool blink = !sleeping && tick % 4100u < 180u;
+                  const bool wink = touched_ && tick - touch_tick_ < 350u;
+                  if (touched_ && !wink) touched_ = false;
+                  uint32_t color = 0xD2BCA7;
                   const char* hint = "Tocca per parlare";
+                  const lv_image_dsc_t* eye = &eye_center;
+                  const lv_image_dsc_t* mouth = &mouth_smile;
+                  const lv_image_dsc_t* look[] = {&eye_center,&eye_center,&eye_left,&eye_center,
+                                                   &eye_right,&eye_down,&eye_up,&eye_center};
+                  eye = look[(tick / 1600u) % 8u];
                   if (busy) {
-                      color = 0xB4A7FF;
+                      color = 0xC6B3F9;
                       hint = state == kDeviceStateWifiConfiguring ? "Configurazione Wi-Fi" :
                              state == kDeviceStateUpgrading ? "Aggiornamento" : "Connessione...";
+                      eye = (tick / 700u) % 2u ? &eye_up : &eye_center;
+                      mouth = &mouth_o;
                   } else if (listening) {
-                      color = 0x5CF5A7;
+                      color = 0x82DCB3;
                       hint = "Ti ascolto...";
+                      eye = &eye_surprise;
+                      mouth = &mouth_smile;
                   } else if (talking) {
-                      color = 0xFFD363;
+                      color = 0xFFCBA2;
                       hint = "Sto parlando";
+                      const lv_image_dsc_t* frames[] = {&mouth_talk1,&mouth_talk2,&mouth_talk1,
+                          &mouth_talk3,&mouth_talk2,&mouth_smile,&mouth_talk2,&mouth_talk1};
+                      mouth = frames[(tick / 135u) % 8u];
                   } else if (sleeping) {
-                      color = 0xA69CFF;
+                      color = 0xC8B2FF;
                       hint = "Riposo";
-                  } else if (mood_ == Mood::Happy) color = 0xFFD363;
-                  else if (mood_ == Mood::Sad) color = 0x88A8FF;
-                  else if (mood_ == Mood::Angry || mood_ == Mood::Error) color = 0xFF706C;
-                  else if (mood_ == Mood::Love) color = 0xFF8FBB;
-                  if (state == kDeviceStateFatalError || mood_ == Mood::Error) {
-                      color = 0xFF706C;
-                      hint = "Attenzione";
+                      eye = &eye_sleep;
+                      mouth = tick % 3400u < 950u ? &mouth_yawn : &mouth_o;
                   }
-
-                  const bool happy = mood_ == Mood::Happy || mood_ == Mood::Love;
-                  const bool sad = mood_ == Mood::Sad;
-                  const bool surprised = mood_ == Mood::Surprised;
-                  int eye_h = blink || sleeping ? 8 : happy ? 48 : sad ? 52 : surprised ? 85 : 72;
-                  int eye_w = blink || sleeping ? 66 : surprised ? 68 : 60;
-                  for (int i = 0; i < 2; ++i) {
-                      int center = i == 0 ? 59 : 165;
-                      Place(eyes_[i], center - eye_w / 2, 54 - eye_h / 2, eye_w, eye_h);
-                      Place(glints_[i], center - eye_w / 2 + 13, 54 - eye_h / 2 + 8, 13, 9);
-                      Visible(glints_[i], eye_h > 30);
-                      Visible(cheeks_[i], happy && !busy && !listening);
-                  }
-                  if (changed) lv_label_set_text(hint_, hint);
-                  if (color != previous_color_) {
-                      previous_color_ = color;
-                      for (auto* eye : eyes_) lv_obj_set_style_bg_color(eye, lv_color_hex(color), 0);
-                      lv_obj_set_style_bg_color(mouth_, lv_color_hex(color), 0);
-                      for (auto* dot : smile_) lv_obj_set_style_bg_color(dot, lv_color_hex(color), 0);
-                      for (auto* bar : wave_) lv_obj_set_style_bg_color(bar, lv_color_hex(color), 0);
-                      lv_obj_set_style_text_color(hint_, lv_color_hex(color), 0);
-                  }
-
-                  const bool simple_smile = !listening && !talking && !busy && !sleeping &&
-                                            !sad && !surprised && mood_ != Mood::Angry && mood_ != Mood::Error;
-                  Visible(mouth_, !listening && !simple_smile);
-                  for (auto* dot : smile_) Visible(dot, simple_smile);
-                  for (int i = 0; i < 7; ++i) {
-                      Visible(wave_[i], listening);
-                      if (listening) {
-                          const int heights[] = {6, 12, 24, 35, 18, 30, 12, 8};
-                          int h = heights[(i * 2 + frame) % 8];
-                          Place(wave_[i], 75 + i * 11, 111 - h / 2, 6, h);
+                  if (!busy && !listening && !sleeping) {
+                      if (mood_ == Mood::Happy || mood_ == Mood::Love) {
+                          eye = tick % 2200u < 500u ? &eye_joy : &eye_happy;
+                          if (!talking) mouth = &mouth_grin;
+                      } else if (mood_ == Mood::Sad) {
+                          eye = &eye_sad;
+                          if (!talking) mouth = &mouth_sad;
+                      } else if (mood_ == Mood::Angry || mood_ == Mood::Error) {
+                          eye = &eye_angry;
+                          if (!talking) mouth = &mouth_line;
+                      } else if (mood_ == Mood::Surprised) {
+                          eye = &eye_surprise;
+                          if (!talking) mouth = &mouth_o;
                       }
                   }
-                  if (talking) {
-                      const int heights[] = {10, 23, 16, 34, 20, 12, 28, 17};
-                      const int h = heights[frame];
-                      Place(mouth_, 93, 111 - h / 2, 38, h);
-                  } else if (sleeping || surprised) {
-                      Place(mouth_, 101, 100, 22, 24);
-                  } else if (busy) {
-                      int w = 12 + (frame < 4 ? frame : 7 - frame) * 9;
-                      Place(mouth_, 112 - w / 2, 109, w, 7);
-                  } else {
-                      Place(mouth_, 94, 110, 36, 7);
+                  if (state == kDeviceStateFatalError || mood_ == Mood::Error) {
+                      hint = "Attenzione";
+                      color = 0xFF9B99;
+                  }
+                  auto* left = blink ? &eye_blink : eye;
+                  auto* right = wink ? &eye_joy : left;
+                  SetSprite(eyes_[0], current_eye_[0], left);
+                  SetSprite(eyes_[1], current_eye_[1], right);
+                  SetSprite(mouth_, current_mouth_, mouth);
+                  for (auto* cheek_obj : cheeks_) Visible(cheek_obj, !busy && !sleeping);
+                  if (previous_hint_ != hint) {
+                      lv_label_set_text(hint_, hint);
+                      previous_hint_ = hint;
+                  }
+                  if (previous_color_ != color) {
+                      lv_obj_set_style_text_color(hint_, lv_color_hex(color), 0);
+                      previous_color_ = color;
                   }
               }
 
@@ -250,6 +353,14 @@ jobs:
                       lv_timer_del(face_timer_);
                       face_timer_ = nullptr;
                   }
+              }
+
+              void ReactToTouch() {
+                  DisplayLockGuard lock(this);
+                  if (!lock || !face_) return;
+                  touch_tick_ = lv_tick_get();
+                  touched_ = true;
+                  RenderFace();
               }
 
               void SetupUI() override {
@@ -271,41 +382,32 @@ jobs:
                   lv_obj_set_style_radius(bottom_bar_, 12, 0);
                   lv_obj_set_width(chat_message_label_, 238);
 
-                  // Preserve the original preview-image, notification and subtitle mechanisms.
+                  // Keep the original status, notification, subtitle and image preview layer.
                   lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
                   lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
-                  lv_obj_set_size(emoji_box_, 224, 158);
+                  lv_obj_set_size(emoji_box_, 240, 171);
                   lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_SCROLLABLE);
-                  lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, -3);
+                  lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, -5);
                   face_ = lv_obj_create(emoji_box_);
                   lv_obj_remove_style_all(face_);
-                  lv_obj_set_size(face_, 224, 158);
+                  lv_obj_set_size(face_, 240, 171);
                   lv_obj_remove_flag(face_, LV_OBJ_FLAG_SCROLLABLE);
                   lv_obj_remove_flag(face_, LV_OBJ_FLAG_CLICKABLE);
-                  for (int i = 0; i < 2; ++i) {
-                      int center = i == 0 ? 59 : 165;
-                      cheeks_[i] = Shape(face_, center - 12, 94, 24, 8, 0xA24F72);
-                      eyes_[i] = Shape(face_, center - 30, 18, 60, 72, 0x55E4FF);
-                      glints_[i] = Shape(face_, center - 17, 26, 13, 9, 0xEEFCFF);
-                      lv_obj_set_style_bg_opa(glints_[i], LV_OPA_70, 0);
-                  }
-                  mouth_ = Shape(face_, 93, 109, 38, 8, 0x55E4FF);
-                  const int smile_y[] = {106, 112, 115, 112, 106};
-                  for (int i = 0; i < 5; ++i)
-                      smile_[i] = Shape(face_, 89 + i * 9, smile_y[i], 11, 8, 0x55E4FF);
-                  for (int i = 0; i < 7; ++i)
-                      wave_[i] = Shape(face_, 75 + i * 11, 105, 6, 12, 0x5CF5A7);
-
+                  eyes_[0] = Sprite(face_, &XioeArt::eye_center, 17, 7);
+                  eyes_[1] = Sprite(face_, &XioeArt::eye_center, 143, 7);
+                  cheeks_[0] = Sprite(face_, &XioeArt::cheek, 7, 104);
+                  cheeks_[1] = Sprite(face_, &XioeArt::cheek, 195, 104);
+                  mouth_ = Sprite(face_, &XioeArt::mouth_smile, 96, 106);
                   hint_ = lv_label_create(face_);
-                  lv_obj_set_width(hint_, 224);
+                  lv_obj_set_width(hint_, 240);
                   lv_obj_set_style_text_align(hint_, LV_TEXT_ALIGN_CENTER, 0);
-                  lv_obj_set_style_text_color(hint_, lv_color_hex(0x55E4FF), 0);
+                  lv_obj_set_style_text_color(hint_, lv_color_hex(0xD2BCA7), 0);
                   lv_obj_align(hint_, LV_ALIGN_BOTTOM_MID, 0, -1);
                   lv_label_set_text(hint_, "Avvio...");
                   RenderFace();
                   face_timer_ = lv_timer_create([](lv_timer_t* timer) {
                       static_cast<XioeFaceDisplay*>(lv_timer_get_user_data(timer))->RenderFace();
-                  }, 100, this);
+                  }, 85, this);
               }
 
               bool SetEmotion(const char* emotion) override {
@@ -611,6 +713,7 @@ jobs:
                                   int y = ((data[5] & 0x0F) << 8) | data[6];
                                   ESP_LOGI("XioeTouch", "Touch OK raw=(%d,%d) landscape=(%d,%d)", x, y, y, DISPLAY_HEIGHT - 1 - x);
                                   Application::GetInstance().Schedule([this]() {
+                                      if (display_) static_cast<XioeFaceDisplay*>(display_)->ReactToTouch();
                                       auto& app = Application::GetInstance();
                                       auto state = app.GetDeviceState();
                                       if (audio_ready_ && (state == kDeviceStateIdle ||
@@ -756,7 +859,7 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
                   display_ = new XioeFaceDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V12 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V13 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
               }
 
           public:
@@ -859,12 +962,12 @@ jobs:
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
-              ESP_LOGI("XioePower", "V12 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
+              ESP_LOGI("XioePower", "V13 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "V12 GPIO13 HIGH; no timed shutdown");
+              ESP_LOGI("XioePower", "V13 GPIO13 HIGH; no timed shutdown");
           }
           """
           assert s.count('class XioeJd9853Test') == 1
@@ -891,7 +994,7 @@ jobs:
           p.write_text(s.replace(marker,replacement))
           PY
 
-      - name: Build Xioe animated face, Italian
+      - name: Build Xioe animated pet face, Italian
         shell: bash
         run: |
           set -eo pipefail
@@ -903,6 +1006,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-grafica-v12
+          name: xioe-jd9853-italiano-pet-v13
           path: build/merged-binary.bin
           if-no-files-found: error
