@@ -1,4 +1,4 @@
-name: Build Mia italiano - funzioni V15.3
+name: Build Mia italiano - funzioni V15.4
 
 on:
   workflow_dispatch:
@@ -2301,9 +2301,31 @@ jobs:
           assert s.count('    void OnMiaWake() {\n        if(page_!=Page::Face) SetPage(Page::Face);\n    }')==1, '    void OnMiaWake() {\n        if(page_!=Page::Face) SetPage(Page::Face);\n    }'
           s=s.replace('    void OnMiaWake() {\n        if(page_!=Page::Face) SetPage(Page::Face);\n    }','    void OnMiaWake() {\n        if(page_!=Page::Face&&page_!=Page::Calibration) SetPage(Page::Face);\n    }')
           p.write_text(s)
+          p=board/'xioe_board.cc'; s=p.read_text()
+          assert s.count('        label(mia_panel_,title,18,8,260,0xF5C9B6);\n        if(!menu) label(mia_panel_,body,18,37,260,0xF4EFFF);\n        for(size_t i=0;i<labels.size();++i) {\n            if(labels[i].empty()) continue;')==1, '        label(mia_panel_,title,18,8,260,0xF5C9B6);\n        if(!menu) label(mia_p'
+          s=s.replace('        label(mia_panel_,title,18,8,260,0xF5C9B6);\n        if(!menu) label(mia_panel_,body,18,37,260,0xF4EFFF);\n        for(size_t i=0;i<labels.size();++i) {\n            if(labels[i].empty()) continue;','        const bool back=!menu && labels.size()==4 && labels[3]=="Indietro";\n        if(back) {\n            auto* nav=lv_obj_create(mia_panel_);\n            lv_obj_remove_flag(nav,LV_OBJ_FLAG_SCROLLABLE);\n            lv_obj_set_style_pad_all(nav,0,0);\n            lv_obj_set_style_border_width(nav,0,0);\n            lv_obj_set_style_radius(nav,9,0);\n            lv_obj_set_style_bg_color(nav,lv_color_hex(0x51436D),0);\n            lv_obj_set_size(nav,108,33);\n            lv_obj_set_pos(nav,18,8);\n            auto* nav_label=label(nav,"< Indietro",0,0,108,0xFFFFFF);\n            lv_obj_center(nav_label);\n            label(mia_panel_,title,128,11,150,0xF5C9B6);\n        } else {\n            label(mia_panel_,title,18,8,260,0xF5C9B6);\n        }\n        if(!menu) label(mia_panel_,body,18,back?45:37,260,0xF4EFFF);\n        for(size_t i=0;i<labels.size();++i) {\n            if(labels[i].empty()||(back&&i==3)) continue;')
+          assert s.count('        if(page_==Page::Menu && y>=208) {SetPage(Page::Face);return;}')==1, '        if(page_==Page::Menu && y>=208) {SetPage(Page::Face);return;}'
+          s=s.replace('        if(page_==Page::Menu && y>=208) {SetPage(Page::Face);return;}','        if(page_==Page::Menu && (y>=208||y<28)) {SetPage(Page::Face);return;}\n        if(page_!=Page::Menu && (y<=48||(x>=150&&y>=190))) {SetPage(Page::Menu);return;}')
+          assert s.count('wake_panel_running_?"In ascolto di Hey Mia\\nDillo o tocca Indietro":')==1, 'wake_panel_running_?"In ascolto di Hey Mia\\nDillo o tocca Indietro":'
+          s=s.replace('wake_panel_running_?"In ascolto di Hey Mia\\nDillo o tocca Indietro":','wake_panel_running_?"In ascolto di Hey Mia\\nDillo: ei mi-a":')
+          assert s.count('ShowMiaPanel("Mia V15.3",')==1, 'ShowMiaPanel("Mia V15.3",'
+          s=s.replace('ShowMiaPanel("Mia V15.3",','ShowMiaPanel("Mia V15.4",')
+          p.write_text(s)
+          p=root/'main/audio/wake_words/custom_wake_word.cc'; s=p.read_text()
+          assert s.count('    multinet_ = esp_mn_handle_from_name(mn_name_);')==1, '    multinet_ = esp_mn_handle_from_name(mn_name_);'
+          s=s.replace('    multinet_ = esp_mn_handle_from_name(mn_name_);','#if CONFIG_BOARD_TYPE_XIOE_JD9853_TEST && CONFIG_USE_CUSTOM_WAKE_WORD\n    duration_=6000;\n    threshold_=0.25f;\n#endif\n    multinet_ = esp_mn_handle_from_name(mn_name_);')
+          assert s.count('    esp_mn_commands_clear();\n    for (int i = 0; i < commands_.size(); i++) {\n        esp_mn_commands_add(i + 1, commands_[i].command.c_str());\n    }\n    auto* command_errors = esp_mn_commands_update();\n#if CONFIG_BOARD_TYPE_XIOE_JD9853_TEST\n    if(command_errors != nullptr) { ESP_LOGE(TAG,"Hey Mia model rejected command; touch remains enabled"); return false; }\n#else\n    (void)command_errors;\n#endif')==1, '    esp_mn_commands_clear();\n    for (int i = 0; i < commands_.size(); i++) {\n  '
+          s=s.replace('    esp_mn_commands_clear();\n    for (int i = 0; i < commands_.size(); i++) {\n        esp_mn_commands_add(i + 1, commands_[i].command.c_str());\n    }\n    auto* command_errors = esp_mn_commands_update();\n#if CONFIG_BOARD_TYPE_XIOE_JD9853_TEST\n    if(command_errors != nullptr) { ESP_LOGE(TAG,"Hey Mia model rejected command; touch remains enabled"); return false; }\n#else\n    (void)command_errors;\n#endif','#if CONFIG_BOARD_TYPE_XIOE_JD9853_TEST && CONFIG_USE_CUSTOM_WAKE_WORD\n    auto register_mia=[this](std::initializer_list<const char*> phrases) {\n        esp_mn_commands_clear();\n        commands_.clear();\n        for(const char* phrase:phrases) {\n            int id=static_cast<int>(commands_.size())+1;\n            if(esp_mn_commands_add(id,phrase)==ESP_OK) {\n                commands_.push_back({phrase,"Hey Mia","wake"});\n                ESP_LOGI(TAG,"Mia wake accepted: %s",phrase);\n            } else {\n                ESP_LOGW(TAG,"Mia wake rejected: %s",phrase);\n            }\n        }\n        if(commands_.empty()) return false;\n        return esp_mn_commands_update()==nullptr;\n    };\n    if(!register_mia({"HEY MIA","HEY ME AH","HEY ME A"}) &&\n       !register_mia({"HEY ME AH"}) &&\n       !register_mia({"HEY MIA"}) &&\n       !register_mia({"HEY ME A"})) {\n        ESP_LOGE(TAG,"No valid Hey Mia command; use touch");\n        return false;\n    }\n    ESP_LOGI(TAG,"Mia wake ready, threshold %.2f, %u commands",threshold_,\n             static_cast<unsigned>(commands_.size()));\n#else\n    esp_mn_commands_clear();\n    for (int i = 0; i < commands_.size(); i++) {\n        esp_mn_commands_add(i + 1, commands_[i].command.c_str());\n    }\n    auto* command_errors = esp_mn_commands_update();\n    (void)command_errors;\n#endif')
+          assert s.count('#include <cJSON.h>')==1, '#include <cJSON.h>'
+          s=s.replace('#include <cJSON.h>','#include <cJSON.h>\n#include <initializer_list>')
+          p.write_text(s)
+          p=root/'scripts/build.py'; s=p.read_text()
+          assert s.count('CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=45')==1, 'CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=45'
+          s=s.replace('CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=45','CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=25')
+          p.write_text(s)
           PY
 
-      - name: Build Mia V15.3, Italian
+      - name: Build Mia V15.4, Italian
         env:
           MIA_WAKE: ${{ inputs.wake_word }}
         shell: bash
@@ -2318,13 +2340,13 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: mia-italiano-v15-3-${{ inputs.wake_word }}
+          name: mia-italiano-v15-4-${{ inputs.wake_word }}
           path: build/merged-binary.bin
           if-no-files-found: error
 
       - name: Upload OTA application only
         uses: actions/upload-artifact@v4
         with:
-          name: mia-ota-app-v15-3-${{ inputs.wake_word }}
+          name: mia-ota-app-v15-4-${{ inputs.wake_word }}
           path: build/xiaozhi.bin
           if-no-files-found: error
