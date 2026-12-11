@@ -1,4 +1,4 @@
-name: Build Xioe italiano - test touch diagnostico V7
+name: Build Xioe italiano - test audio V8
 
 on:
   workflow_dispatch:
@@ -56,6 +56,9 @@ jobs:
           ''')
           (board/'xioe_board.cc').write_text(r'''#include "wifi_board.h"
           #include "codecs/dummy_audio_codec.h"
+          #include "codecs/es8311_audio_codec.h"
+          #include "codecs/box_audio_codec.h"
+          #include "settings.h"
           #include "application.h"
           #include <driver/i2c_master.h>
           #include <cstdio>
@@ -81,6 +84,65 @@ jobs:
           class XioeJd9853Test : public WifiBoard {
           private:
               Display* display_ = nullptr;
+              AudioCodec* audio_ = nullptr;
+              i2c_master_bus_handle_t audio_bus_ = nullptr;
+              bool audio_ready_ = false;
+              bool touch_task_started_ = false;
+              std::string audio_status_ = "Audio non rilevato";
+
+              void InitializeAudio() {
+                  // Factory audio bus: SDA48 SCL47. Keep the working touch on I2C0.
+                  // I2S GPIO config recovered in both OTA images:
+                  // MCLK42 BCLK41 WS40 DOUT38 DIN39, amplifier enable21 active HIGH.
+                  i2c_master_bus_config_t bus = {};
+                  bus.i2c_port = I2C_NUM_1;
+                  bus.sda_io_num = GPIO_NUM_48;
+                  bus.scl_io_num = GPIO_NUM_47;
+                  bus.clk_source = I2C_CLK_SRC_DEFAULT;
+                  bus.glitch_ignore_cnt = 7;
+                  bus.flags.enable_internal_pullup = true;
+                  if (i2c_new_master_bus(&bus, &audio_bus_) != ESP_OK) {
+                      audio_status_ = "Audio: bus I2C assente";
+                      return;
+                  }
+                  uint8_t dac = 0, adc = 0;
+                  for (uint8_t addr = 0x18; addr <= 0x19; ++addr) {
+                      if (i2c_master_probe(audio_bus_, addr, 100) == ESP_OK) {
+                          dac = addr;
+                          break;
+                      }
+                  }
+                  for (uint8_t addr = 0x40; addr <= 0x43; ++addr) {
+                      if (i2c_master_probe(audio_bus_, addr, 100) == ESP_OK) {
+                          adc = addr;
+                          break;
+                      }
+                  }
+                  ESP_LOGI("XioeAudio", "I2C probe ES8311=0x%02X ES7210=0x%02X", dac, adc);
+                  if (!dac) {
+                      audio_status_ = "Audio: ES8311 assente";
+                      return;
+                  }
+                  // Set a low starting volume before the AudioCodec::Start reads NVS.
+                  {
+                      Settings audio_settings("audio", true);
+                      audio_settings.SetInt("output_volume", 15);
+                  }
+                  if (adc) {
+                      audio_ = new BoxAudioCodec(audio_bus_, 16000, 16000,
+                          GPIO_NUM_42, GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_38, GPIO_NUM_39,
+                          GPIO_NUM_21, static_cast<uint8_t>(dac << 1),
+                          static_cast<uint8_t>(adc << 1), false, 20.0f);
+                      audio_status_ = "Audio: ES8311 + ES7210";
+                  } else {
+                      audio_ = new Es8311AudioCodec(audio_bus_, I2C_NUM_1, 16000, 16000,
+                          GPIO_NUM_42, GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_38, GPIO_NUM_39,
+                          GPIO_NUM_21, static_cast<uint8_t>(dac << 1), true, false);
+                      audio_status_ = "Audio: ES8311";
+                  }
+                  audio_ready_ = audio_ != nullptr;
+                  ESP_LOGI("XioeAudio", "%s", audio_status_.c_str());
+              }
 
               // Both factory OTA images log identical CST816 GPIOs:
               // SCL=6, SDA=5, RESET=4, INT=3. INT is input only.
@@ -99,6 +161,7 @@ jobs:
 
               void TouchTask() {
                   vTaskDelay(pdMS_TO_TICKS(3500));
+                  TouchNotify(audio_status_);
                   bool was_pressed = false;
                   bool last_irq = gpio_get_level(GPIO_NUM_3);
                   int64_t last_report = 0;
@@ -123,7 +186,16 @@ jobs:
                                   int x = ((data[3] & 0x0F) << 8) | data[4];
                                   int y = ((data[5] & 0x0F) << 8) | data[6];
                                   ESP_LOGI("XioeTouch", "Touch OK raw=(%d,%d) landscape=(%d,%d)", x, y, y, DISPLAY_HEIGHT - 1 - x);
-                                  TouchNotify("Touch OK");
+                                  Application::GetInstance().Schedule([this]() {
+                                      auto& app = Application::GetInstance();
+                                      auto state = app.GetDeviceState();
+                                      if (audio_ready_ && (state == kDeviceStateIdle ||
+                                          state == kDeviceStateListening || state == kDeviceStateSpeaking)) {
+                                          app.ToggleChatState();
+                                      } else {
+                                          GetDisplay()->ShowNotification("Touch OK", 2000);
+                                      }
+                                  });
                               }
                               was_pressed = pressed;
                           } else {
@@ -139,8 +211,8 @@ jobs:
                               snprintf(msg, sizeof(msg), "Touch %02X: %u tocchi IRQ %u", touch_id_, taps, irq_changes);
                           }
                           ESP_LOGI("XioeTouch", "%s, reads=%u errors=%u GPIO3=%d", msg, reads, errors, irq);
-                          if (now - last_tap > 5000000 || last_tap == 0) {
-                              TouchNotify(msg);
+                          if (!audio_ready_ && (now - last_tap > 5000000 || last_tap == 0)) {
+                              TouchNotify(audio_status_);
                           }
                       }
                       vTaskDelay(pdMS_TO_TICKS(20));
@@ -259,11 +331,11 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
                   display_ = new SpiLcdDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V7 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio intentionally disabled; touch diagnostic follows");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V8 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
               }
 
           public:
-              XioeJd9853Test() { InitializeDisplay(); InitializeTouch(); StartTouchDiagnostic(); }
+              XioeJd9853Test() { InitializeDisplay(); InitializeTouch(); InitializeAudio(); }
 
               Display* GetDisplay() override { return display_ ? display_ : Board::GetDisplay(); }
               Backlight* GetBacklight() override {
@@ -271,15 +343,19 @@ jobs:
                   return &backlight;
               }
               AudioCodec* GetAudioCodec() override {
-                  // Never energize guessed audio or amplifier pins in this test build.
-                  static DummyAudioCodec audio(16000, 24000);
-                  return &audio;
+                  if (!touch_task_started_) {
+                      touch_task_started_ = true;
+                      StartTouchDiagnostic();
+                  }
+                  if (audio_) return audio_;
+                  static DummyAudioCodec fallback(16000, 24000);
+                  return &fallback;
               }
           };
           DECLARE_BOARD(XioeJd9853Test);
           ''')
           (board/'README.md').write_text('''# Xioe JD9853 test board
-          Experimental visual-only bring-up; 296×240 landscape with a native 240×296 initialization table recovered from the provided stock dump. Pin roles are inferred and must be verified on hardware. Touch diagnosis uses the recovered CST816S GPIOs. Audio, lamp, LED, and unknown GPIOs remain disabled. The distinct board identity avoids impersonating bread-compact-wifi-lcd. Use `python3 scripts/build.py xioe-jd9853-test --language it-IT --wake-word disabled`. Not an OTA update for the factory ROM. Preserve the full factory backup before testing.
+          Experimental visual-only bring-up; 296×240 landscape with a native 240×296 initialization table recovered from the provided stock dump. Pin roles are inferred and must be verified on hardware. Touch diagnosis uses the recovered CST816S GPIOs. Audio bus and amplifier enable recovered from the original firmware; unknown GPIOs remain disabled. The distinct board identity avoids impersonating bread-compact-wifi-lcd. Use `python3 scripts/build.py xioe-jd9853-test --language it-IT --wake-word disabled`. Not an OTA update for the factory ROM. Preserve the full factory backup before testing.
           ''')
           p=root/'main/Kconfig.projbuild'; s=p.read_text(); marker='    config BOARD_TYPE_XMINI_C3\n'; assert s.count(marker)==1
           addition='    config BOARD_TYPE_XIOE_JD9853_TEST\n        bool "Xioe JD9853 296x240 (landscape test)"\n        depends on IDF_TARGET_ESP32S3\n'
@@ -301,12 +377,12 @@ jobs:
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
-              ESP_LOGI("XioePower", "V7 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
+              ESP_LOGI("XioePower", "V8 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "V7: GPIO13 HIGH; diagnostic timeout 600 seconds");
+              ESP_LOGI("XioePower", "V8: GPIO13 HIGH; diagnostic timeout 600 seconds");
               // A diagnostic image has no verified power-button handler. Allow a full
               // ten minutes for Wi-Fi provisioning, then release the battery latch.
               static esp_timer_handle_t test_timer = nullptr;
@@ -338,7 +414,7 @@ jobs:
           p.write_text(s.replace(marker,replacement))
           PY
 
-      - name: Build Xioe landscape and touch test, Italian
+      - name: Build Xioe audio and touch test, Italian
         shell: bash
         run: |
           set -eo pipefail
@@ -350,6 +426,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-touch-v7
+          name: xioe-jd9853-italiano-test-audio-v8
           path: build/merged-binary.bin
           if-no-files-found: error
