@@ -1,4 +1,4 @@
-name: Build Xioe italiano - test spegnimento V10
+name: Build Xioe italiano - volume e WiFi V11
 
 on:
   workflow_dispatch:
@@ -63,6 +63,10 @@ jobs:
           #include <driver/i2c_master.h>
           #include <cstdio>
           #include <atomic>
+          #include <algorithm>
+          #include <cstring>
+          #include <utility>
+          #include <ssid_manager.h>
           #include <esp_wifi.h>
           #include <esp_event.h>
           #include <esp_heap_caps.h>
@@ -97,6 +101,19 @@ jobs:
               bool touch_task_started_ = false;
               bool power_task_started_ = false;
 
+              // Both factory OTA images register GPIO44 with delta +10 and GPIO43 with delta -10.
+              // These are UART0 pins by default; this board uses the USB Serial/JTAG console.
+              void ChangeVolume(int delta) {
+                  Application::GetInstance().Schedule([this, delta]() {
+                      if (!audio_ready_) return;
+                      int current = audio_->output_volume();
+                      int next = std::clamp(current + delta, 10, 100);
+                      if (next != current) audio_->SetOutputVolume(next);
+                      GetDisplay()->ShowNotification("Volume " + std::to_string(next) + "%", 2000);
+                      ESP_LOGI("XioeVolume", "Output volume %d", next);
+                  });
+              }
+
               void PowerButtonTask() {
                   // Factory button_config: GPIO14 active LOW, long press 1500 ms.
                   // Require release after boot to avoid switching off on the startup press.
@@ -111,12 +128,37 @@ jobs:
                       ESP_LOGE("XioePower", "Power button GPIO14 input setup failed");
                       return;
                   }
+                  gpio_config_t vol_cfg = cfg;
+                  vol_cfg.pin_bit_mask = (1ULL << GPIO_NUM_44) | (1ULL << GPIO_NUM_43);
+                  const bool volume_ready = gpio_config(&vol_cfg) == ESP_OK;
+                  if (!volume_ready) ESP_LOGE("XioeVolume", "Volume input setup failed");
+                  const gpio_num_t volume_pins[] = {GPIO_NUM_44, GPIO_NUM_43};
+                  bool previous_raw[] = {false, false};
+                  bool stable[] = {false, false};
+                  bool volume_armed[] = {false, false};
+                  int64_t change_time[] = {0, 0};
                   bool armed = false;
                   int64_t press_start = 0;
                   bool long_press = false;
                   for (;;) {
                       bool down = gpio_get_level(GPIO_NUM_14) == 0;
                       int64_t now = esp_timer_get_time();
+                      if (volume_ready) {
+                          for (int k = 0; k < 2; ++k) {
+                              const bool pressed = gpio_get_level(volume_pins[k]) == 0;
+                              if (pressed != previous_raw[k]) {
+                                  previous_raw[k] = pressed;
+                                  change_time[k] = now;
+                              }
+                              if (now - change_time[k] >= 40000) {
+                                  if (!pressed) volume_armed[k] = true;
+                                  if (stable[k] != pressed) {
+                                      stable[k] = pressed;
+                                      if (pressed && volume_armed[k]) ChangeVolume(k == 0 ? 10 : -10);
+                                  }
+                              }
+                          }
+                      }
                       if (!armed) {
                           if (!down) armed = true;
                       } else if (down) {
@@ -261,7 +303,9 @@ jobs:
                   // Set a low starting volume before the AudioCodec::Start reads NVS.
                   {
                       Settings audio_settings("audio", true);
-                      audio_settings.SetInt("output_volume", 50);
+                      if (audio_settings.GetInt("output_volume", -1) < 0) {
+                          audio_settings.SetInt("output_volume", 50);
+                      }
                   }
                   if (adc) {
                       audio_ = new BoxAudioCodec(audio_bus_, 16000, 16000,
@@ -467,13 +511,61 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
                   display_ = new SpiLcdDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V10 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V11 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
               }
 
           public:
               XioeJd9853Test() { InitializeDisplay(); InitializeTouch(); InitializeAudio(); }
 
+              void SaveConnectedWifi() {
+                  // Only save a verified station connection, never portal input or credentials in logs.
+                  wifi_ap_record_t ap = {};
+                  wifi_config_t cfg = {};
+                  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
+                      esp_wifi_get_config(WIFI_IF_STA, &cfg) != ESP_OK) return;
+                  const char* ssid_data = reinterpret_cast<const char*>(cfg.sta.ssid);
+                  const char* pwd_data = reinterpret_cast<const char*>(cfg.sta.password);
+                  std::string ssid(ssid_data, strnlen(ssid_data, sizeof(cfg.sta.ssid)));
+                  std::string password(pwd_data, strnlen(pwd_data, sizeof(cfg.sta.password)));
+                  if (ssid.empty()) return;
+                  // Persist verified credentials in the existing SSID manager. Keep a separate
+                  // local fallback if the manager unexpectedly has no saved networks on reboot.
+                  auto& manager = SsidManager::GetInstance();
+                  if (manager.GetSsidList().empty()) manager.AddSsid(ssid, password);
+                  {
+                      Settings wifi_backup("xioe_wifi", true);
+                      if (wifi_backup.GetString("ssid") != ssid ||
+                          wifi_backup.GetString("pwd") != password) {
+                          wifi_backup.SetString("ssid", ssid);
+                          wifi_backup.SetString("pwd", password);
+                      }
+                  }
+                  ESP_LOGI("XioeWifi", "Connected network saved; list count=%u",
+                           static_cast<unsigned>(manager.GetSsidList().size()));
+              }
+
+              void SetNetworkEventCallback(NetworkEventCallback callback) override {
+                  WifiBoard::SetNetworkEventCallback([this, callback = std::move(callback)]
+                      (NetworkEvent event, const std::string& data) {
+                      if (event == NetworkEvent::Connected) {
+                          Application::GetInstance().Schedule([this]() { SaveConnectedWifi(); });
+                      }
+                      if (callback) callback(event, data);
+                  });
+              }
+
               void StartNetwork() override {
+                  auto& manager = SsidManager::GetInstance();
+                  ESP_LOGI("XioeWifi", "Saved network count at boot: %u",
+                           static_cast<unsigned>(manager.GetSsidList().size()));
+                  if (manager.GetSsidList().empty()) {
+                      Settings wifi_backup("xioe_wifi");
+                      auto ssid = wifi_backup.GetString("ssid");
+                      if (!ssid.empty()) {
+                          manager.AddSsid(ssid, wifi_backup.GetString("pwd"));
+                          ESP_LOGI("XioeWifi", "Restored saved network");
+                      }
+                  }
                   WifiBoard::StartNetwork();
                   esp_err_t w = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &WifiDiagnosticEvent, this);
                   esp_err_t i = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &WifiDiagnosticEvent, this);
@@ -522,12 +614,12 @@ jobs:
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
-              ESP_LOGI("XioePower", "V10 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
+              ESP_LOGI("XioePower", "V11 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "V10 GPIO13 HIGH; no timed shutdown");
+              ESP_LOGI("XioePower", "V11 GPIO13 HIGH; no timed shutdown");
           }
           """
           assert s.count('class XioeJd9853Test') == 1
@@ -554,7 +646,7 @@ jobs:
           p.write_text(s.replace(marker,replacement))
           PY
 
-      - name: Build Xioe power button test, Italian
+      - name: Build Xioe volume and WiFi, Italian
         shell: bash
         run: |
           set -eo pipefail
@@ -566,6 +658,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-power-v10
+          name: xioe-jd9853-italiano-test-volume-v11
           path: build/merged-binary.bin
           if-no-files-found: error
