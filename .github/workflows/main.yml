@@ -1,4 +1,4 @@
-name: Build Xioe italiano - test Wi-Fi V4
+name: Build Xioe italiano - test touch V5
 
 on:
   workflow_dispatch:
@@ -52,6 +52,8 @@ jobs:
           ''')
           (board/'xioe_board.cc').write_text(r'''#include "wifi_board.h"
           #include "codecs/dummy_audio_codec.h"
+          #include "application.h"
+          #include <driver/i2c_master.h>
           #include "display/lcd_display.h"
           #include "config.h"
           #include "esp_lcd_jd9853.h"
@@ -74,6 +76,101 @@ jobs:
           class XioeJd9853Test : public WifiBoard {
           private:
               Display* display_ = nullptr;
+
+              // Both factory OTA images log identical CST816 GPIOs:
+              // SCL=6, SDA=5, RESET=4, INT=3. INT is input only.
+              i2c_master_bus_handle_t touch_bus_ = nullptr;
+              i2c_master_dev_handle_t touch_dev_ = nullptr;
+
+              bool TouchRead(uint8_t reg, uint8_t* data, size_t count) {
+                  return i2c_master_transmit_receive(touch_dev_, &reg, 1, data, count, 50) == ESP_OK;
+              }
+
+              void TouchTask() {
+                  bool was_pressed = false;
+                  int64_t last_tap = 0;
+                  for (;;) {
+                      uint8_t data[6] = {};
+                      if (TouchRead(0x02, data, sizeof(data))) {
+                          bool pressed = (data[0] & 0x0F) != 0;
+                          if (pressed && !was_pressed && esp_timer_get_time() - last_tap > 300000) {
+                              last_tap = esp_timer_get_time();
+                              int x = ((data[1] & 0x0F) << 8) | data[2];
+                              int y = ((data[3] & 0x0F) << 8) | data[4];
+                              ESP_LOGI("XioeTouch", "Touch OK x=%d y=%d", x, y);
+                              Application::GetInstance().Schedule([this]() {
+                                  GetDisplay()->ShowNotification("Touch OK", 2000);
+                              });
+                          }
+                          was_pressed = pressed;
+                      }
+                      vTaskDelay(pdMS_TO_TICKS(40));
+                  }
+              }
+
+              void InitializeTouch() {
+                  // GPIO3 is a strapping pin; configure it only as input after boot.
+                  gpio_set_direction(GPIO_NUM_3, GPIO_MODE_INPUT);
+                  gpio_set_pull_mode(GPIO_NUM_3, GPIO_FLOATING);
+                  gpio_set_level(GPIO_NUM_4, 1);
+                  if (gpio_set_direction(GPIO_NUM_4, GPIO_MODE_OUTPUT) != ESP_OK) {
+                      ESP_LOGW("XioeTouch", "Reset GPIO setup failed");
+                      return;
+                  }
+                  vTaskDelay(pdMS_TO_TICKS(20));
+                  gpio_set_level(GPIO_NUM_4, 0);
+                  vTaskDelay(pdMS_TO_TICKS(20));
+                  gpio_set_level(GPIO_NUM_4, 1);
+                  vTaskDelay(pdMS_TO_TICKS(120));
+
+                  i2c_master_bus_config_t bus = {};
+                  bus.i2c_port = I2C_NUM_0;
+                  bus.sda_io_num = GPIO_NUM_5;
+                  bus.scl_io_num = GPIO_NUM_6;
+                  bus.clk_source = I2C_CLK_SRC_DEFAULT;
+                  bus.glitch_ignore_cnt = 7;
+                  bus.flags.enable_internal_pullup = true;
+                  esp_err_t err = i2c_new_master_bus(&bus, &touch_bus_);
+                  if (err != ESP_OK) {
+                      ESP_LOGW("XioeTouch", "I2C unavailable: %s", esp_err_to_name(err));
+                      return;
+                  }
+                  i2c_device_config_t dev = {};
+                  dev.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+                  dev.device_address = 0x15;
+                  dev.scl_speed_hz = 100000;
+                  if (i2c_master_bus_add_device(touch_bus_, &dev, &touch_dev_) != ESP_OK) {
+                      ESP_LOGW("XioeTouch", "Unable to register CST816");
+                      return;
+                  }
+
+                  uint8_t id = 0;
+                  bool found = false;
+                  for (int attempt = 0; attempt < 5; ++attempt) {
+                      if (TouchRead(0xA7, &id, 1) && id == 0xB4) {
+                          found = true;
+                          break;
+                      }
+                      vTaskDelay(pdMS_TO_TICKS(50));
+                  }
+                  if (!found) {
+                      ESP_LOGW("XioeTouch", "CST816S expected 0xB4, got 0x%02X; touch disabled", id);
+                      return;
+                  }
+                  ESP_LOGI("XioeTouch", "CST816S detected: 0x%02X", id);
+                  // Register/value pairs taken from the stock touch driver logs.
+                  const uint8_t setup[][2] = {{0xEE, 0x02}, {0xFC, 0x05}, {0xFD, 0x10}, {0xFE, 0x01}};
+                  for (const auto& reg : setup) {
+                      if (i2c_master_transmit(touch_dev_, reg, sizeof(reg), 50) != ESP_OK) {
+                          ESP_LOGW("XioeTouch", "Could not write register 0x%02X", reg[0]);
+                      }
+                  }
+                  if (xTaskCreate([](void* context) {
+                          static_cast<XioeJd9853Test*>(context)->TouchTask();
+                      }, "xioe_touch", 4096, this, 2, nullptr) != pdPASS) {
+                      ESP_LOGW("XioeTouch", "Unable to start touch task");
+                  }
+              }
 
               void InitializeDisplay() {
                   spi_bus_config_t bus = {};
@@ -117,11 +214,11 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
                   display_ = new SpiLcdDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, false, false, false);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V4 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch intentionally disabled");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V5 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio intentionally disabled; touch diagnostic follows");
               }
 
           public:
-              XioeJd9853Test() { InitializeDisplay(); }
+              XioeJd9853Test() { InitializeDisplay(); InitializeTouch(); }
 
               Display* GetDisplay() override { return display_ ? display_ : Board::GetDisplay(); }
               Backlight* GetBacklight() override {
@@ -129,7 +226,7 @@ jobs:
                   return &backlight;
               }
               AudioCodec* GetAudioCodec() override {
-                  // Never energize guessed audio, amplifier or touch pins in this test build.
+                  // Never energize guessed audio or amplifier pins in this test build.
                   static DummyAudioCodec audio(16000, 24000);
                   return &audio;
               }
@@ -137,7 +234,7 @@ jobs:
           DECLARE_BOARD(XioeJd9853Test);
           ''')
           (board/'README.md').write_text('''# Xioe JD9853 test board
-          Experimental visual-only bring-up; 240×296 with an initialization table recovered from the provided stock dump. Pin roles are inferred and must be verified on hardware. No audio, touch, lamp, LED, or unknown power GPIOs are enabled. The distinct board identity avoids impersonating bread-compact-wifi-lcd. Use `python3 scripts/build.py xioe-jd9853-test --language it-IT --wake-word disabled`. Not an OTA update for the factory ROM. Preserve the full factory backup before testing.
+          Experimental visual-only bring-up; 240×296 with an initialization table recovered from the provided stock dump. Pin roles are inferred and must be verified on hardware. Touch diagnosis uses the recovered CST816S GPIOs. Audio, lamp, LED, and unknown GPIOs remain disabled. The distinct board identity avoids impersonating bread-compact-wifi-lcd. Use `python3 scripts/build.py xioe-jd9853-test --language it-IT --wake-word disabled`. Not an OTA update for the factory ROM. Preserve the full factory backup before testing.
           ''')
           p=root/'main/Kconfig.projbuild'; s=p.read_text(); marker='    config BOARD_TYPE_XMINI_C3\n'; assert s.count(marker)==1
           addition='    config BOARD_TYPE_XIOE_JD9853_TEST\n        bool "Xioe JD9853 240x296 (display test)"\n        depends on IDF_TARGET_ESP32S3\n'
@@ -159,12 +256,12 @@ jobs:
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
-              ESP_LOGI("XioePower", "V4 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
+              ESP_LOGI("XioePower", "V5 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "V4: GPIO13 HIGH; diagnostic timeout 600 seconds");
+              ESP_LOGI("XioePower", "V5: GPIO13 HIGH; diagnostic timeout 600 seconds");
               // A diagnostic image has no verified power-button handler. Allow a full
               // ten minutes for Wi-Fi provisioning, then release the battery latch.
               static esp_timer_handle_t test_timer = nullptr;
@@ -196,7 +293,7 @@ jobs:
           p.write_text(s.replace(marker,replacement))
           PY
 
-      - name: Build Xioe Wi-Fi test, Italian
+      - name: Build Xioe touch test, Italian
         shell: bash
         run: |
           set -eo pipefail
@@ -208,6 +305,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-wifi-v4
+          name: xioe-jd9853-italiano-test-touch-v5
           path: build/merged-binary.bin
           if-no-files-found: error
