@@ -1,4 +1,4 @@
-name: Build Xioe italiano - test touch e display V6
+name: Build Xioe italiano - test touch diagnostico V7
 
 on:
   workflow_dispatch:
@@ -58,6 +58,7 @@ jobs:
           #include "codecs/dummy_audio_codec.h"
           #include "application.h"
           #include <driver/i2c_master.h>
+          #include <cstdio>
           #include "display/lcd_display.h"
           #include "config.h"
           #include "esp_lcd_jd9853.h"
@@ -87,46 +88,81 @@ jobs:
               i2c_master_dev_handle_t touch_dev_ = nullptr;
 
               bool TouchRead(uint8_t reg, uint8_t* data, size_t count) {
-                  return i2c_master_transmit_receive(touch_dev_, &reg, 1, data, count, 50) == ESP_OK;
+                  return i2c_master_transmit_receive(touch_dev_, &reg, 1, data, count, 100) == ESP_OK;
+              }
+
+              void TouchNotify(const std::string& msg) {
+                  Application::GetInstance().Schedule([this, msg]() {
+                      GetDisplay()->ShowNotification(msg, 4000);
+                  });
               }
 
               void TouchTask() {
+                  vTaskDelay(pdMS_TO_TICKS(3500));
                   bool was_pressed = false;
+                  bool last_irq = gpio_get_level(GPIO_NUM_3);
+                  int64_t last_report = 0;
                   int64_t last_tap = 0;
+                  unsigned reads = 0, errors = 0, irq_changes = 0, taps = 0;
                   for (;;) {
-                      uint8_t data[6] = {};
-                      if (TouchRead(0x02, data, sizeof(data))) {
-                          bool pressed = (data[0] & 0x0F) != 0;
-                          if (pressed && !was_pressed && esp_timer_get_time() - last_tap > 300000) {
-                              last_tap = esp_timer_get_time();
-                              int x = ((data[1] & 0x0F) << 8) | data[2];
-                              int y = ((data[3] & 0x0F) << 8) | data[4];
-                              // Native portrait coordinates mapped to the landscape enclosure.
-                              ESP_LOGI("XioeTouch", "Touch OK raw=(%d,%d) landscape=(%d,%d)", x, y, y, DISPLAY_HEIGHT - 1 - x);
-                              Application::GetInstance().Schedule([this]() {
-                                  GetDisplay()->ShowNotification("Touch OK", 2000);
-                              });
-                          }
-                          was_pressed = pressed;
+                      bool irq = gpio_get_level(GPIO_NUM_3);
+                      if (irq != last_irq) {
+                          ++irq_changes;
+                          last_irq = irq;
                       }
-                      vTaskDelay(pdMS_TO_TICKS(40));
+                      const int64_t now = esp_timer_get_time();
+                      if (touch_ready_) {
+                          // Factory cst816_read_point reads seven bytes from 0x00.
+                          uint8_t data[7] = {};
+                          if (TouchRead(0x00, data, sizeof(data))) {
+                              ++reads;
+                              bool pressed = (data[2] & 0x0F) != 0;
+                              if (pressed && !was_pressed && now - last_tap > 300000) {
+                                  ++taps;
+                                  last_tap = now;
+                                  int x = ((data[3] & 0x0F) << 8) | data[4];
+                                  int y = ((data[5] & 0x0F) << 8) | data[6];
+                                  ESP_LOGI("XioeTouch", "Touch OK raw=(%d,%d) landscape=(%d,%d)", x, y, y, DISPLAY_HEIGHT - 1 - x);
+                                  TouchNotify("Touch OK");
+                              }
+                              was_pressed = pressed;
+                          } else {
+                              ++errors;
+                          }
+                      }
+                      if (now - last_report >= 12000000 || last_report == 0) {
+                          last_report = now;
+                          char msg[72];
+                          if (!touch_ready_) {
+                              snprintf(msg, sizeof(msg), "Touch: I2C assente");
+                          } else {
+                              snprintf(msg, sizeof(msg), "Touch %02X: %u tocchi IRQ %u", touch_id_, taps, irq_changes);
+                          }
+                          ESP_LOGI("XioeTouch", "%s, reads=%u errors=%u GPIO3=%d", msg, reads, errors, irq);
+                          if (now - last_tap > 5000000 || last_tap == 0) {
+                              TouchNotify(msg);
+                          }
+                      }
+                      vTaskDelay(pdMS_TO_TICKS(20));
                   }
               }
 
+              bool touch_ready_ = false;
+              uint8_t touch_id_ = 0;
+
               void InitializeTouch() {
-                  // GPIO3 is a strapping pin; configure it only as input after boot.
                   gpio_set_direction(GPIO_NUM_3, GPIO_MODE_INPUT);
-                  gpio_set_pull_mode(GPIO_NUM_3, GPIO_FLOATING);
+                  gpio_set_pull_mode(GPIO_NUM_3, GPIO_PULLUP_ONLY);
                   gpio_set_level(GPIO_NUM_4, 1);
                   if (gpio_set_direction(GPIO_NUM_4, GPIO_MODE_OUTPUT) != ESP_OK) {
                       ESP_LOGW("XioeTouch", "Reset GPIO setup failed");
                       return;
                   }
-                  vTaskDelay(pdMS_TO_TICKS(20));
+                  // Factory reset sequence: low 10 ms, high 50 ms.
                   gpio_set_level(GPIO_NUM_4, 0);
-                  vTaskDelay(pdMS_TO_TICKS(20));
+                  vTaskDelay(pdMS_TO_TICKS(10));
                   gpio_set_level(GPIO_NUM_4, 1);
-                  vTaskDelay(pdMS_TO_TICKS(120));
+                  vTaskDelay(pdMS_TO_TICKS(50));
 
                   i2c_master_bus_config_t bus = {};
                   bus.i2c_port = I2C_NUM_0;
@@ -143,33 +179,37 @@ jobs:
                   i2c_device_config_t dev = {};
                   dev.dev_addr_length = I2C_ADDR_BIT_LEN_7;
                   dev.device_address = 0x15;
-                  dev.scl_speed_hz = 100000;
+                  dev.scl_speed_hz = 300000;
                   if (i2c_master_bus_add_device(touch_bus_, &dev, &touch_dev_) != ESP_OK) {
                       ESP_LOGW("XioeTouch", "Unable to register CST816");
                       return;
                   }
 
-                  uint8_t id = 0;
-                  bool found = false;
-                  for (int attempt = 0; attempt < 5; ++attempt) {
-                      if (TouchRead(0xA7, &id, 1) && id == 0xB4) {
-                          found = true;
+                  for (int attempt = 0; attempt < 8; ++attempt) {
+                      if (TouchRead(0xA7, &touch_id_, 1)) {
+                          touch_ready_ = true;
                           break;
                       }
-                      vTaskDelay(pdMS_TO_TICKS(50));
+                      vTaskDelay(pdMS_TO_TICKS(20));
                   }
-                  if (!found) {
-                      ESP_LOGW("XioeTouch", "CST816S expected 0xB4, got 0x%02X; touch disabled", id);
+                  if (!touch_ready_) {
+                      ESP_LOGW("XioeTouch", "CST816 I2C read failed");
                       return;
                   }
-                  ESP_LOGI("XioeTouch", "CST816S detected: 0x%02X", id);
-                  // Register/value pairs taken from the stock touch driver logs.
-                  const uint8_t setup[][2] = {{0xEE, 0x02}, {0xFC, 0x05}, {0xFD, 0x10}, {0xFE, 0x01}};
+                  ESP_LOGI("XioeTouch", "CST816 ID: 0x%02X", touch_id_);
+                  if (touch_id_ != 0xB4) {
+                      // Stock code logs unexpected chip IDs but continues initialization.
+                      ESP_LOGW("XioeTouch", "Expected CST816S ID 0xB4, got 0x%02X", touch_id_);
+                  }
+                  const uint8_t setup[][2] = {{0xEE, 0x02}, {0xFC, 0x05}, {0xFD, 0x10}, {0xFA, 0x60}, {0xFE, 0x01}};
                   for (const auto& reg : setup) {
-                      if (i2c_master_transmit(touch_dev_, reg, sizeof(reg), 50) != ESP_OK) {
+                      if (i2c_master_transmit(touch_dev_, reg, sizeof(reg), 100) != ESP_OK) {
                           ESP_LOGW("XioeTouch", "Could not write register 0x%02X", reg[0]);
                       }
                   }
+              }
+
+              void StartTouchDiagnostic() {
                   if (xTaskCreate([](void* context) {
                           static_cast<XioeJd9853Test*>(context)->TouchTask();
                       }, "xioe_touch", 4096, this, 2, nullptr) != pdPASS) {
@@ -219,11 +259,11 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
                   display_ = new SpiLcdDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V6 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio intentionally disabled; touch diagnostic follows");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V7 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio intentionally disabled; touch diagnostic follows");
               }
 
           public:
-              XioeJd9853Test() { InitializeDisplay(); InitializeTouch(); }
+              XioeJd9853Test() { InitializeDisplay(); InitializeTouch(); StartTouchDiagnostic(); }
 
               Display* GetDisplay() override { return display_ ? display_ : Board::GetDisplay(); }
               Backlight* GetBacklight() override {
@@ -261,12 +301,12 @@ jobs:
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
-              ESP_LOGI("XioePower", "V6 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
+              ESP_LOGI("XioePower", "V7 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "V6: GPIO13 HIGH; diagnostic timeout 600 seconds");
+              ESP_LOGI("XioePower", "V7: GPIO13 HIGH; diagnostic timeout 600 seconds");
               // A diagnostic image has no verified power-button handler. Allow a full
               // ten minutes for Wi-Fi provisioning, then release the battery latch.
               static esp_timer_handle_t test_timer = nullptr;
@@ -310,6 +350,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-landscape-v6
+          name: xioe-jd9853-italiano-test-touch-v7
           path: build/merged-binary.bin
           if-no-files-found: error
