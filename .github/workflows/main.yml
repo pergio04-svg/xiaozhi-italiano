@@ -1,4 +1,4 @@
-name: Build Xioe italiano - test audio V8
+name: Build Xioe italiano - test rete e audio V9
 
 on:
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
           b=s.index('    const jd9853_lcd_init_cmd_t *init_cmds = NULL;',a)
           s=s[:a]+ '    // The Xioe-specific vendor sequence includes sleep-out and pixel format.\n'+s[b:]
           p.write_text(s)
-          (board/'config.json').write_text(json.dumps({'type':'xioe-jd9853-test','target':'esp32s3','builds':[{'name':'xioe-jd9853-test','sdkconfig_append':['CONFIG_WAKE_WORD_DISABLED=y','CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y','CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y','CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING=n']} ]},indent=4)+'\n')
+          (board/'config.json').write_text(json.dumps({'type':'xioe-jd9853-test','target':'esp32s3','builds':[{'name':'xioe-jd9853-test','sdkconfig_append':['CONFIG_WAKE_WORD_DISABLED=y','CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y','CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y','CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING=n','CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y']} ]},indent=4)+'\n')
           (board/'config.h').write_text('''#pragma once
           #include <driver/gpio.h>
           // Display pin roles decoded from factory SPI log call: MOSI7 RST12 SCLK10 CS9 DC11 BL46.
@@ -62,6 +62,11 @@ jobs:
           #include "application.h"
           #include <driver/i2c_master.h>
           #include <cstdio>
+          #include <atomic>
+          #include <esp_wifi.h>
+          #include <esp_event.h>
+          #include <esp_heap_caps.h>
+          #include <esp_netif.h>
           #include "display/lcd_display.h"
           #include "config.h"
           #include "esp_lcd_jd9853.h"
@@ -89,6 +94,50 @@ jobs:
               bool audio_ready_ = false;
               bool touch_task_started_ = false;
               std::string audio_status_ = "Audio non rilevato";
+              std::atomic<int> wifi_reason_{-1};
+              std::atomic<int> wifi_phase_{0};
+
+              static void WifiDiagnosticEvent(void* context, esp_event_base_t base,
+                                              int32_t event_id, void* event_data) {
+                  auto* self = static_cast<XioeJd9853Test*>(context);
+                  if (base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED && event_data) {
+                      const auto* event = static_cast<wifi_event_sta_disconnected_t*>(event_data);
+                      self->wifi_reason_.store(event->reason);
+                      self->wifi_phase_.store(3);
+                      ESP_LOGW("XioeWifi", "STA disconnected reason=%u, internal heap=%u",
+                               static_cast<unsigned>(event->reason),
+                               static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+                      self->TouchNotify("WiFi errore " + std::to_string(event->reason));
+                  } else if (base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED) {
+                      self->wifi_phase_.store(1);
+                      self->wifi_reason_.store(-1);
+                      ESP_LOGI("XioeWifi", "STA associated");
+                      self->TouchNotify("WiFi associato");
+                  } else if (base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+                      self->wifi_phase_.store(2);
+                      self->wifi_reason_.store(-1);
+                      ESP_LOGI("XioeWifi", "STA got IP");
+                      self->TouchNotify("WiFi IP ottenuto");
+                  }
+              }
+
+              void ReportWifiDiagnostic() {
+                  if (Application::GetInstance().GetDeviceState() != kDeviceStateWifiConfiguring) return;
+                  int phase = wifi_phase_.load();
+                  int reason = wifi_reason_.load();
+                  if (phase == 3 && reason >= 0) {
+                      TouchNotify("WiFi errore " + std::to_string(reason));
+                  } else if (phase == 1) {
+                      TouchNotify("WiFi associato");
+                  } else if (phase == 2) {
+                      TouchNotify("WiFi IP ottenuto");
+                  } else {
+                      unsigned kb = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024;
+                      ESP_LOGI("XioeWifi", "No STA result yet, internal heap=%u KB", kb);
+                      TouchNotify("WiFi attesa; RAM " + std::to_string(kb) + " KB");
+                  }
+              }
+
 
               void InitializeAudio() {
                   // Factory audio bus: SDA48 SCL47. Keep the working touch on I2C0.
@@ -126,7 +175,7 @@ jobs:
                   // Set a low starting volume before the AudioCodec::Start reads NVS.
                   {
                       Settings audio_settings("audio", true);
-                      audio_settings.SetInt("output_volume", 15);
+                      audio_settings.SetInt("output_volume", 50);
                   }
                   if (adc) {
                       audio_ = new BoxAudioCodec(audio_bus_, 16000, 16000,
@@ -204,6 +253,7 @@ jobs:
                       }
                       if (now - last_report >= 12000000 || last_report == 0) {
                           last_report = now;
+                          ReportWifiDiagnostic();
                           char msg[72];
                           if (!touch_ready_) {
                               snprintf(msg, sizeof(msg), "Touch: I2C assente");
@@ -211,7 +261,7 @@ jobs:
                               snprintf(msg, sizeof(msg), "Touch %02X: %u tocchi IRQ %u", touch_id_, taps, irq_changes);
                           }
                           ESP_LOGI("XioeTouch", "%s, reads=%u errors=%u GPIO3=%d", msg, reads, errors, irq);
-                          if (!audio_ready_ && (now - last_tap > 5000000 || last_tap == 0)) {
+                          if (!audio_ready_ && Application::GetInstance().GetDeviceState() != kDeviceStateWifiConfiguring && (now - last_tap > 5000000 || last_tap == 0)) {
                               TouchNotify(audio_status_);
                           }
                       }
@@ -331,11 +381,19 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
                   display_ = new SpiLcdDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V8 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V9 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
               }
 
           public:
               XioeJd9853Test() { InitializeDisplay(); InitializeTouch(); InitializeAudio(); }
+
+              void StartNetwork() override {
+                  WifiBoard::StartNetwork();
+                  esp_err_t w = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &WifiDiagnosticEvent, this);
+                  esp_err_t i = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &WifiDiagnosticEvent, this);
+                  ESP_LOGI("XioeWifi", "Diagnostic handlers WIFI=%s IP=%s",
+                           esp_err_to_name(w), esp_err_to_name(i));
+              }
 
               Display* GetDisplay() override { return display_ ? display_ : Board::GetDisplay(); }
               Backlight* GetBacklight() override {
@@ -377,12 +435,12 @@ jobs:
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
-              ESP_LOGI("XioePower", "V8 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
+              ESP_LOGI("XioePower", "V9 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "V8: GPIO13 HIGH; diagnostic timeout 600 seconds");
+              ESP_LOGI("XioePower", "V9: GPIO13 HIGH; diagnostic timeout 600 seconds");
               // A diagnostic image has no verified power-button handler. Allow a full
               // ten minutes for Wi-Fi provisioning, then release the battery latch.
               static esp_timer_handle_t test_timer = nullptr;
@@ -398,6 +456,12 @@ jobs:
           """
           assert s.count('class XioeJd9853Test') == 1
           s=s.replace('class XioeJd9853Test', startup+'\nclass XioeJd9853Test')
+          p.write_text(s)
+          # This checkout only builds Xioe; add explicit Wi-Fi diagnostic dependency.
+          p=root/'main/CMakeLists.txt'; s=p.read_text()
+          marker='set(MAIN_PRIV_REQUIRES_EXTRA "")'
+          assert s.count(marker)==1
+          s=s.replace(marker,marker+'\nif(CONFIG_BOARD_TYPE_XIOE_JD9853_TEST)\n    list(APPEND MAIN_PRIV_REQUIRES_EXTRA esp_wifi esp_event)\nendif()')
           p.write_text(s)
           p=root/'main/main.cc'; s=p.read_text()
           marker='extern "C" void app_main(void)\n{\n'
@@ -426,6 +490,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-audio-v8
+          name: xioe-jd9853-italiano-test-rete-v9
           path: build/merged-binary.bin
           if-no-files-found: error
