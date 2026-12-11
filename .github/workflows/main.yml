@@ -1,6 +1,70 @@
+name: Build Xioe italiano - test display JD9853
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Create dedicated Xioe board (no guessed GPIO outputs)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil, json, struct
+          root=Path('.')
+          board=root/'main/boards/xioe-jd9853-test'
+          board.mkdir(exist_ok=True)
+          source=root/'main/boards/waveshare/esp32-s3-audio-board'
+          for name in ['esp_lcd_jd9853.c','esp_lcd_jd9853.h']:
+              shutil.copyfile(source/name,board/name)
+          # No generic panel setup before the actual panel-specific initialization.
+          p=board/'esp_lcd_jd9853.c'
+          s=p.read_text()
+          a=s.index('    // LCD goes into sleep mode and display will be turned off after power on reset')
+          b=s.index('    const jd9853_lcd_init_cmd_t *init_cmds = NULL;',a)
+          s=s[:a]+ '    // The Xioe-specific vendor sequence includes sleep-out and pixel format.\n'+s[b:]
+          p.write_text(s)
+          (board/'config.json').write_text(json.dumps({'type':'xioe-jd9853-test','target':'esp32s3','builds':[{'name':'xioe-jd9853-test','sdkconfig_append':['CONFIG_WAKE_WORD_DISABLED=y','CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y']} ]},indent=4)+'\n')
+          (board/'config.h').write_text('''#pragma once
+          #include <driver/gpio.h>
+          // Display candidates match the packed original firmware configuration.
+          #define DISPLAY_WIDTH 240
+          #define DISPLAY_HEIGHT 296
+          #define DISPLAY_MOSI_PIN GPIO_NUM_12
+          #define DISPLAY_CLK_PIN GPIO_NUM_10
+          #define DISPLAY_CS_PIN GPIO_NUM_9
+          #define DISPLAY_DC_PIN GPIO_NUM_11
+          #define DISPLAY_RST_PIN GPIO_NUM_7
+          #define DISPLAY_BACKLIGHT_PIN GPIO_NUM_46
+          #define DISPLAY_SPI_HZ (10 * 1000 * 1000)
+          ''')
+          (board/'xioe_board.cc').write_text(r'''#include "wifi_board.h"
+          #include "codecs/dummy_audio_codec.h"
+          #include "display/lcd_display.h"
+          #include "config.h"
+          #include "esp_lcd_jd9853.h"
+          #include <driver/spi_common.h>
+          #include <esp_lcd_panel_io.h>
+          #include <esp_lcd_panel_ops.h>
+          #include <esp_log.h>
+          #include <freertos/FreeRTOS.h>
+          #include <freertos/task.h>
+
           namespace {
           // Register values reconstructed from identical tables in both supplied factory OTA images.
-          '''+'static const uint8_t cmd_00[] = {0x98, 0x53};\nstatic const uint8_t cmd_01[] = {0x00};\nstatic const uint8_t cmd_02[] = {0x25};\nstatic const uint8_t cmd_03[] = {0x00, 0x29, 0x00, 0x51};\nstatic const uint8_t cmd_04[] = {0x4f, 0x1a, 0x55, 0x73, 0x63, 0xf0};\nstatic const uint8_t cmd_05[] = {0x44, 0xa4};\nstatic const uint8_t cmd_06[] = {0x12};\nstatic const uint8_t cmd_07[] = {0x7d, 0x07, 0x14, 0x06, 0xc8, 0x71, 0x6c, 0x77};\nstatic const uint8_t cmd_08[] = {0x00, 0x00, 0x94, 0x79, 0x25, 0x0a, 0x16, 0x79, 0x25, 0x0a, 0x16, 0x82};\nstatic const uint8_t cmd_09[] = {0x3f, 0x34, 0x2d, 0x26, 0x2b, 0x2b, 0x25, 0x24, 0x23, 0x22, 0x20, 0x17, 0x14, 0x0e, 0x06, 0x00, 0x3f, 0x34, 0x2d, 0x26, 0x2b, 0x2b, 0x25, 0x24, 0x23, 0x22, 0x20, 0x17, 0x14, 0x0e, 0x06, 0x00};\nstatic const uint8_t cmd_10[] = {0x04, 0x06, 0x6b, 0x0f, 0x00};\nstatic const uint8_t cmd_11[] = {0x00, 0x30};\nstatic const uint8_t cmd_12[] = {0x10};\nstatic const uint8_t cmd_13[] = {0x01};\nstatic const uint8_t cmd_14
+          '''+'static const uint8_t cmd_00[] = {0x98, 0x53};\nstatic const uint8_t cmd_01[] = {0x00};\nstatic const uint8_t cmd_02[] = {0x25};\nstatic const uint8_t cmd_03[] = {0x00, 0x29, 0x00, 0x51};\nstatic const uint8_t cmd_04[] = {0x4f, 0x1a, 0x55, 0x73, 0x63, 0xf0};\nstatic const uint8_t cmd_05[] = {0x44, 0xa4};\nstatic const uint8_t cmd_06[] = {0x12};\nstatic const uint8_t cmd_07[] = {0x7d, 0x07, 0x14, 0x06, 0xc8, 0x71, 0x6c, 0x77};\nstatic const uint8_t cmd_08[] = {0x00, 0x00, 0x94, 0x79, 0x25, 0x0a, 0x16, 0x79, 0x25, 0x0a, 0x16, 0x82};\nstatic const uint8_t cmd_09[] = {0x3f, 0x34, 0x2d, 0x26, 0x2b, 0x2b, 0x25, 0x24, 0x23, 0x22, 0x20, 0x17, 0x14, 0x0e, 0x06, 0x00, 0x3f, 0x34, 0x2d, 0x26, 0x2b, 0x2b, 0x25, 0x24, 0x23, 0x22, 0x20, 0x17, 0x14, 0x0e, 0x06, 0x00};\nstatic const uint8_t cmd_10[] = {0x04, 0x06, 0x6b, 0x0f, 0x00};\nstatic const uint8_t cmd_11[] = {0x00, 0x30};\nstatic const uint8_t cmd_12[] = {0x10};\nstatic const uint8_t cmd_13[] = {0x01};\nstatic const uint8_t cmd_14[] = {0x03, 0x13, 0xef, 0x35, 0x35};\nstatic const uint8_t cmd_15[] = {0x14, 0x15, 0xc0};\nstatic const uint8_t cmd_16[] = {0x06, 0x3a};\nstatic const uint8_t cmd_17[] = {0x72, 0x12};\nstatic const uint8_t cmd_18[] = {0x00};\nstatic const uint8_t cmd_19[] = {0x00};\nstatic const uint8_t cmd_20[] = {0x00};\nstatic const uint8_t cmd_21[] = {0x05};\nstatic const uint8_t cmd_22[] = {0x00, 0x00, 0x00, 0xef};\nstatic const uint8_t cmd_23[] = {0x00, 0x00, 0x01, 0x27};\nstatic const jd9853_lcd_init_cmd_t panel_init[] = {\n    {0xdf, cmd_00, 2, 0},\n    {0xde, cmd_01, 1, 0},\n    {0xb2, cmd_02, 1, 0},\n    {0xb7, cmd_03, 4, 0},\n    {0xbb, cmd_04, 6, 0},\n    {0xc0, cmd_05, 2, 0},\n    {0xc1, cmd_06, 1, 0},\n    {0xc3, cmd_07, 8, 0},\n    {0xc4, cmd_08, 12, 0},\n    {0xc8, cmd_09, 32, 0},\n    {0xd0, cmd_10, 5, 0},\n    {0xd7, cmd_11, 2, 0},\n    {0xe6, cmd_12, 1, 0},\n    {0xde, cmd_13, 1, 0},\n    {0xb7, cmd_14, 5, 0},\n    {0xc1, cmd_15, 3, 0},\n    {0xc2, cmd_16, 2, 0},\n    {0xc4, cmd_17, 2, 0},\n    {0xbe, cmd_18, 1, 0},\n    {0xde, cmd_19, 1, 0},\n    {0x35, cmd_20, 1, 0},\n    {0x3a, cmd_21, 1, 0},\n    {0x2a, cmd_22, 4, 0},\n    {0x2b, cmd_23, 4, 0},\n    {0x11, nullptr, 0, 120},\n};'+r'''
           static const jd9853_vendor_config_t vendor_config = {
               .init_cmds = panel_init,
               .init_cmds_size = sizeof(panel_init) / sizeof(panel_init[0]),
