@@ -1,4 +1,4 @@
-name: Build Xioe italiano - test display V3
+name: Build Xioe italiano - test Wi-Fi V4
 
 on:
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
           b=s.index('    const jd9853_lcd_init_cmd_t *init_cmds = NULL;',a)
           s=s[:a]+ '    // The Xioe-specific vendor sequence includes sleep-out and pixel format.\n'+s[b:]
           p.write_text(s)
-          (board/'config.json').write_text(json.dumps({'type':'xioe-jd9853-test','target':'esp32s3','builds':[{'name':'xioe-jd9853-test','sdkconfig_append':['CONFIG_WAKE_WORD_DISABLED=y','CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y']} ]},indent=4)+'\n')
+          (board/'config.json').write_text(json.dumps({'type':'xioe-jd9853-test','target':'esp32s3','builds':[{'name':'xioe-jd9853-test','sdkconfig_append':['CONFIG_WAKE_WORD_DISABLED=y','CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y','CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y','CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING=n']} ]},indent=4)+'\n')
           (board/'config.h').write_text('''#pragma once
           #include <driver/gpio.h>
           // Display pin roles decoded from factory SPI log call: MOSI7 RST12 SCLK10 CS9 DC11 BL46.
@@ -117,7 +117,7 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
                   display_ = new SpiLcdDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, false, false, false);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V3 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch intentionally disabled");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V4 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch intentionally disabled");
               }
 
           public:
@@ -155,17 +155,18 @@ jobs:
           # and gpio_set_level(13,0) on shutdown. No other unknown pin is enabled.
           p=board/'xioe_board.cc'
           s=p.read_text()
-          s=s.replace('#include <esp_log.h>\n', '#include <esp_log.h>\n#include <esp_timer.h>\n')
+          s=s.replace('#include <esp_log.h>\n', '#include <esp_log.h>\n#include <esp_timer.h>\n#include <esp_system.h>\n')
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
+              ESP_LOGI("XioePower", "V4 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "Factory power hold GPIO13 HIGH");
-              // A diagnostic image has no verified power-button handler. Release the
-              // latch automatically after 90 seconds to avoid leaving battery power held.
+              ESP_LOGI("XioePower", "V4: GPIO13 HIGH; diagnostic timeout 600 seconds");
+              // A diagnostic image has no verified power-button handler. Allow a full
+              // ten minutes for Wi-Fi provisioning, then release the battery latch.
               static esp_timer_handle_t test_timer = nullptr;
               esp_timer_create_args_t args = {};
               args.callback = [](void*) {
@@ -174,7 +175,7 @@ jobs:
               };
               args.name = "xioe_test_off";
               ESP_ERROR_CHECK(esp_timer_create(&args, &test_timer));
-              ESP_ERROR_CHECK(esp_timer_start_once(test_timer, 90ULL * 1000000ULL));
+              ESP_ERROR_CHECK(esp_timer_start_once(test_timer, 600ULL * 1000000ULL));
           }
           """
           assert s.count('class XioeJd9853Test') == 1
@@ -195,7 +196,7 @@ jobs:
           p.write_text(s.replace(marker,replacement))
           PY
 
-      - name: Build Xioe display test, Italian
+      - name: Build Xioe Wi-Fi test, Italian
         shell: bash
         run: |
           set -eo pipefail
@@ -207,6 +208,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-display-v3
+          name: xioe-jd9853-italiano-test-wifi-v4
           path: build/merged-binary.bin
           if-no-files-found: error
