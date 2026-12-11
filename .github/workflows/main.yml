@@ -1,4 +1,4 @@
-name: Build Xioe italiano - test rete e audio V9
+name: Build Xioe italiano - test spegnimento V10
 
 on:
   workflow_dispatch:
@@ -67,6 +67,8 @@ jobs:
           #include <esp_event.h>
           #include <esp_heap_caps.h>
           #include <esp_netif.h>
+          #include <esp_sleep.h>
+          #include <driver/rtc_io.h>
           #include "display/lcd_display.h"
           #include "config.h"
           #include "esp_lcd_jd9853.h"
@@ -93,6 +95,90 @@ jobs:
               i2c_master_bus_handle_t audio_bus_ = nullptr;
               bool audio_ready_ = false;
               bool touch_task_started_ = false;
+              bool power_task_started_ = false;
+
+              void PowerButtonTask() {
+                  // Factory button_config: GPIO14 active LOW, long press 1500 ms.
+                  // Require release after boot to avoid switching off on the startup press.
+                  rtc_gpio_deinit(GPIO_NUM_14);
+                  gpio_config_t cfg = {};
+                  cfg.pin_bit_mask = 1ULL << GPIO_NUM_14;
+                  cfg.mode = GPIO_MODE_INPUT;
+                  cfg.pull_up_en = GPIO_PULLUP_ENABLE;
+                  cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
+                  cfg.intr_type = GPIO_INTR_DISABLE;
+                  if (gpio_config(&cfg) != ESP_OK) {
+                      ESP_LOGE("XioePower", "Power button GPIO14 input setup failed");
+                      return;
+                  }
+                  bool armed = false;
+                  int64_t press_start = 0;
+                  bool long_press = false;
+                  for (;;) {
+                      bool down = gpio_get_level(GPIO_NUM_14) == 0;
+                      int64_t now = esp_timer_get_time();
+                      if (!armed) {
+                          if (!down) armed = true;
+                      } else if (down) {
+                          if (press_start == 0) press_start = now;
+                          if (!long_press && now - press_start >= 2000000) {
+                              long_press = true;
+                              TouchNotify("Rilascia per spegnere");
+                              ESP_LOGI("XioePower", "GPIO14 long press");
+                          }
+                      } else if (press_start != 0) {
+                          // Stable release: avoid bounce and avoid waking immediately in USB deep sleep.
+                          vTaskDelay(pdMS_TO_TICKS(40));
+                          if (gpio_get_level(GPIO_NUM_14) == 0) continue;
+                          if (long_press) {
+                              if (Application::GetInstance().GetDeviceState() == kDeviceStateUpgrading) {
+                                  TouchNotify("Aggiornamento in corso");
+                              } else {
+                                  ShutdownDevice();
+                                  return;
+                              }
+                          }
+                          press_start = 0;
+                          long_press = false;
+                      }
+                      vTaskDelay(pdMS_TO_TICKS(20));
+                  }
+              }
+
+              void ShutdownDevice() {
+                  ESP_LOGI("XioePower", "User requested shutdown");
+                  TouchNotify("Spegnimento");
+                  Application::GetInstance().GetAudioService().Stop();
+                  gpio_set_level(GPIO_NUM_21, 0); // Factory audio amplifier disable.
+                  GetBacklight()->SetBrightness(0, false);
+                  vTaskDelay(pdMS_TO_TICKS(250));
+                  // Battery supply is cut by releasing the factory GPIO13 latch.
+                  // If external USB power remains, the ESP sleeps and can wake on GPIO14.
+                  esp_err_t wake = esp_sleep_enable_ext0_wakeup(GPIO_NUM_14, 0);
+                  if (wake == ESP_OK) {
+                      rtc_gpio_pullup_en(GPIO_NUM_14);
+                      rtc_gpio_pulldown_dis(GPIO_NUM_14);
+                  }
+                  esp_wifi_stop();
+                  gpio_set_level(GPIO_NUM_13, 0);
+                  vTaskDelay(pdMS_TO_TICKS(100));
+                  if (wake == ESP_OK) {
+                      esp_deep_sleep_start();
+                  }
+                  ESP_LOGW("XioePower", "USB powered; disconnect USB if screen remains off");
+              }
+
+              void StartPowerButton() {
+                  if (power_task_started_) return;
+                  power_task_started_ = true;
+                  if (xTaskCreate([](void* context) {
+                          static_cast<XioeJd9853Test*>(context)->PowerButtonTask();
+                          vTaskDelete(nullptr);
+                      }, "xioe_power", 4096, this, 2, nullptr) != pdPASS) {
+                      ESP_LOGE("XioePower", "Could not start power button task");
+                  }
+              }
+
               std::string audio_status_ = "Audio non rilevato";
               std::atomic<int> wifi_reason_{-1};
               std::atomic<int> wifi_phase_{0};
@@ -381,7 +467,7 @@ jobs:
                   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
                   display_ = new SpiLcdDisplay(io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, 0, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
                   GetBacklight()->SetBrightness(50);
-                  ESP_LOGI("XioeDisplayTest", "JD9853 V9 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
+                  ESP_LOGI("XioeDisplayTest", "JD9853 V10 landscape 296x240 SPI mode 3 50 MHz MOSI7 RST12 initialized; audio and touch diagnostics follow");
               }
 
           public:
@@ -404,6 +490,7 @@ jobs:
                   if (!touch_task_started_) {
                       touch_task_started_ = true;
                       StartTouchDiagnostic();
+                      StartPowerButton();
                   }
                   if (audio_) return audio_;
                   static DummyAudioCodec fallback(16000, 24000);
@@ -435,23 +522,12 @@ jobs:
           startup=r"""
           extern "C" void xioe_board_early_power_hold(void) {
               constexpr gpio_num_t hold = GPIO_NUM_13;
-              ESP_LOGI("XioePower", "V9 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
+              ESP_LOGI("XioePower", "V10 startup reset_reason=%d", static_cast<int>(esp_reset_reason()));
               // Preload high before enabling output, avoiding a low glitch.
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
               ESP_ERROR_CHECK(gpio_set_direction(hold, GPIO_MODE_OUTPUT));
               ESP_ERROR_CHECK(gpio_set_level(hold, 1));
-              ESP_LOGI("XioePower", "V9: GPIO13 HIGH; diagnostic timeout 600 seconds");
-              // A diagnostic image has no verified power-button handler. Allow a full
-              // ten minutes for Wi-Fi provisioning, then release the battery latch.
-              static esp_timer_handle_t test_timer = nullptr;
-              esp_timer_create_args_t args = {};
-              args.callback = [](void*) {
-                  ESP_LOGI("XioePower", "Diagnostic finished: release GPIO13");
-                  gpio_set_level(GPIO_NUM_13, 0);
-              };
-              args.name = "xioe_test_off";
-              ESP_ERROR_CHECK(esp_timer_create(&args, &test_timer));
-              ESP_ERROR_CHECK(esp_timer_start_once(test_timer, 600ULL * 1000000ULL));
+              ESP_LOGI("XioePower", "V10 GPIO13 HIGH; no timed shutdown");
           }
           """
           assert s.count('class XioeJd9853Test') == 1
@@ -478,7 +554,7 @@ jobs:
           p.write_text(s.replace(marker,replacement))
           PY
 
-      - name: Build Xioe audio and touch test, Italian
+      - name: Build Xioe power button test, Italian
         shell: bash
         run: |
           set -eo pipefail
@@ -490,6 +566,6 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: xioe-jd9853-italiano-test-rete-v9
+          name: xioe-jd9853-italiano-test-power-v10
           path: build/merged-binary.bin
           if-no-files-found: error
