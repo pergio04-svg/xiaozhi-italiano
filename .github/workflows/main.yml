@@ -1,4 +1,4 @@
-name: Build Mia italiano - OS 1.0 V16.3 batteria
+name: Build Mia italiano - OS 1.0 V16.3.1 batteria
 
 on:
   workflow_dispatch:
@@ -2066,36 +2066,36 @@ jobs:
               'ttJGWjksmeuduD808JvZIrv8An+azLZ+XuyC4/p9NOMgzt7C9eLgUHWEfvTs7funEUBbGqNIBv/wRNympIuyOA1/OII8wFhTxHE0'
               'itMfmgeMJXtso9Oe3aY6u0/1mlXe1BDOxlP7VuG9j87uJz6N4AYmsTeIcKzUnvEu80vwlxrET2vpDYXiXziS+29tpPNtjVwFb8Sd'
               'G13HL04fKbHPS48MK2mscn/zK3l/A72J40VzX67dbLpPvPy0KF94Bq+z+sPz+jKbTamw35+60X4YPn7MeYn31fn4q8vLiaM3V+pZ'
-              'Ey9rXI4bOlsuP7CaL9bvlZX4JurwsLIfA9t5cyzIVTRfJ7EOQvBrTsQcg5qc3YNu9p/jLcfzFfsZqNfL7zPA918AOPb3TEFoLEq/'
-              'ePSMyGqn45nRWoiHy331WSl4BXwofQF92B6MIg598+AqeAYOq8d//Ar/9SWwtrW3QQ+28af2T1L88R+HQf51Hk7mAsY+keNqDJjD'
-              'EdMn8NwIk8A+Rua5Oq3n2+Np/z4FXzk/Kf+0lzd4LjbzU3SaxmK9LHlxfb51dBxxiy2W4/51/1TlvPrdc/yU8ZFPS6OxhKM4usn8'
-              'ppaxav629/vsKI+z4wu/vZx0FHYXcVZOiF7s72euyWMvjn6iw44PvH/eR9tLeP3oxjSyNqbNh7MeHl4dR9Pe+bi9Pbsm+mkd/FSy'
-              'Xlk6/zttP2/ajrIGBG8a47yIs92N42dh3ew7TV8OOmRWHk62frihegzcEjFqFKQb+OY9P+7LyF2zEyM3Fn3/HNDfLLPKvmmlySo7'
-              '7MA3jaS5MW6QD3B7QLVov/9YftVQIPt40+KAsePU2M2UJWVxf2Mcgvc12nD920VQpnZGT1NyIvRBzw6ri3k/J+GRZu/fh9WvKNpQ'
-              '7D8bsgEdDLoDSQi6v3CSnl+t7zfS1G8GsH9S6i85y00O8WAjx3cfi1PfH/5xfr/uWPZb0mxdq0Ywh0a+eYB1Ufz993bAj5I+eoSx'
-              '1/BhbNkPB4iR3GMf+9JY165gbUT0Y5k0ZvsRdtwg1sePrETRlzFpzsCtuI4uKvTkmfTY66vX6zRkzR6LXXLqTV/SlCvA16XyGXXe'
-              'vzu+akRDG8hSHp47g1/uXn77x3Rakra/Lwnalvx2BLMeGkZ81KW+9gi/ggiSxwMRDyDi+EjH1z1vTWQ7a4Z40/x9OO9KdDjl7hfv'
-              '37V/79+d72QvtL2m6i+ncb2p6l3Zgc+joYoyP3t/O/fjJ0Zr75L2mJuWFh9u/pbf3j/3ND5cpWwbfaX/fS7iyfnY2rV7ovBpGb/i'
-              '2rbwt7Yr0YGElKaxDZvQjzByBa5h7YNqfgCl+9qs39OES9CX5D2tmhOG9+dkum+xMAIlSaz4CN+/O8F8A9E/R9ETtq8n6nmvrUZX'
-              'PDDFJTd8xSR/aWoOStdBYj46/sFdfSZYmncvJqh19nx2FRwg2rE+XFDzJcQXZ7gF+obpPQ7jYL6cvE2Xg2oEQQPxaTUd4H/WzH7a'
-              'ab5+dj+n9L6MGXRQIp83gqtB3i4gzjt/VR39QsCZo+em3dlOW8tVOfvnQc62CA4qwfuzjeXuw6/wW2K65bDfDnd33p+wP1xasU2z'
-              'eRk+QPcHNfkiGMuZhdtOeutFvpzQl9N2eWkcxg+3xq+el2mAMqNuWg2riybPv1GcLciWBJ8VHg2y502n6efVzxbPjNsAt8xyUk7e'
-              'X4zpvnl5/65RMR7e4s3n+/RlCDyEVTPGA+W+4gLK9Xvjz7N/NJ4eDtj+eOj++b5t4fALRO7Aw8PlRH+q2lQ71v7jAfrz+PSfyHWu'
-              'OJloJ544/rq7AvcJpsWKYBD0riHL7w+NNgX9GVYfLkOytbGsj97NhitGvnEWz+uKt/T62mxbDOJmou9+h/78Ff7wQvVrunl/lYVP'
-              'wqJ/TVgcdNaHv1k34fRmSlPa6ZER+JMq2ha8b/5/XKv53e39kSQNY55aOy6Mt0Mavm2RXMzP61Fekq+hLfTGGccz5ng5i68wnWnE'
-              'R5jW9Tvy8zIzDoZIO0tx5J9MlJZElnFTNWZCa5tk9u2H12z8VN0p48xvO2NnlREE8bH+hyvX9o9M1d7Xn96+ES2hIe2TdfBfKPL3'
-              '87iOUdJgKZz3p9f3bQDm+Pnn3f3t36zf/gYh1s30tpklsNHpofuGfH9rH+6an3dftK9ec1ZrWt00dpcfGnfNuLT2gPXh0NEtcGr3'
-              'FIbmkjzvf7kuq2+Zg032wia8/fBaNB8n8M/bMzvuVmoNxuffXxOY6XTxsOmA1XQg8NsjKMnD2aHw63GmkOsBpS6P+r10Uf+0tt5w'
-              'Uf9Lx3L/L2qm/Rr+VPnEXXfXFYlrBP5CWPb2InH7/fa6InHzOrCc5psbdltkRt5e67x7IzT7j6P9XHj2H8d+/7MxXkxXe9/1mrb2'
-              'x8NzgL9X4vjtGb12ZPiJDy5n++tuY56d9uMz2z6cazk/6+c+FR4O+jWzezhadBrs2QG/N8+1/gjWL55q/RHkVw+onkh5fkT15Vx8'
-              '5rzkD1HwK05JvDq38NZRiZeAXzov8RL+84cm2qMV6OHYxDWuanWjweGQhGbnB0XlzO31rK59PCvU4tL0Louerv6fFR2Ps136g39m'
-              'W1e47V8+lPt/aTOfePZK20+fqA8e7Jcu6UYtend+zODds4/76fe5l/o5C9YP6qQnHeqlz/zoa3+tSr30Lrb+9qta0oU9+UIhOo+K'
-              'fea3fxPPL08gr3W/s4C715KS/r+1b6jY'
+              'Ey9rXI67GfaYUrTHEdWXzlbODyzsi6V8ZVG+iTo8LPLHwHbeHBZyFc3XCa+DPPyawzHH+CZnV6Kbreh44fF88X4G6vVK/Azw/RcA'
+              'jv090xUa49IvHj0jstrpeOa5FuLhcot91g9eAR9KX0AfdgqjiEPfPHgNnoHD6vEfv8J/fQmsbe1t0IOZ/Kn9k0B//MdhkH+dR5a5'
+              'gLFP5LgaDuZw2vQJPDfCJLCPQXquTuv5Tnnayk9xWM4PzT9t6w2ei339FKimMV4vS17cpG99HkfcYovluJXdP1U5r373HEplfOTT'
+              '0miM4iiObjK/qWWsmr/tVT87yuPs+MJv7ykd5d5FyJUTohdb/ZmX8tiLo8vosPkD75+31PY+Xj+6MY2sDW/z4ayHh1fH0bTXP25v'
+              'z26MfloHP5WsV5bO/07bz5u2o6wBwZvGTi/ibHfj+FlYN1tQ05eDOpmVh0OuH26oHgO3RIwaXekGvnnPj/syctdsysiNRd8/x/Y3'
+              'y6yyb1ppssoOm/FNI2lujBvkA9yeVS3aT0GWXzUUyD7etDhg7Dg1djNlSVnc3xiHOH6NYlz/dhGfqZ3R05ScCH1QucPqYt7PSXik'
+              '2fv3YfUrijYU+8+GbEAHg+5AEoLuL/yl57fs+4009ZsB7J/0+0vOcpNDaNjI8d3H4tT3h3+cX7U7lv2WNFvXqhHMoZFvHmBdFH//'
+              'vR3wo6SPHmHsNXwYW/bDAWIk99jHvjTWtStYGxH9WCaNBX+EHTeI9fEjK1H0ZXiaM3ArrqOLCj15Jj32+ur1Og1Zs8dil5x605c0'
+              '5Qrwdal8Rp33746vGtHQxrSUh+d+4Ze7l9/+MZ2WpO3vS4K2Jb8dwayHhhEfdamvPcKvIILk8UDEA4g4PtLxdc9ba9nOmiHeNH8f'
+              'zrsSHQ68+8X7d+3f+3fnO9kLxa+p+stpXG9qfVd24PPAqKLMz97fzv34idHaa6U95qalxYebv+W39889jQ+3KttGX6mCnwt+cj62'
+              'du2eKHxaxq+4ti38re1KdCAhpWlswyb0I4xcgWtY+6ClH0Dpvjbr9zThEvQleU+r5oTh/TmZ7lssjEBJEis+wvfvTjDfQPTPUfSE'
+              '7euJet5rq9EVD0xxyQ1fMclfmpqD0nWQmI+Of/BcnwmW5t2LCWr9Pp9dBQeIdqwPF9R8CfHFGW6BvmF6j8M4WDInx9PloBpB0EB8'
+              'Wk0H+J81s592mq+f3c8pvS/DBx2UyOeN4Gq8twuI885fVUe/EHvm6MRpd7bT1nJVzv55kLMtgoNK8P5sY7n78Cv8lphuOey3wzWe'
+              '9yfsD5cGbdNsXoYP0P1BTb6Iy3Jm7LaT3jqULyf05bRd3h+H8cMF8qtHZxqgzKibVsPqosnzzxVnC7IlwWeFR4PsedNp+nn1C8Yz'
+              '4zbALbOclJP3F2O6b17ev2tUjIe3ePP5an0ZAg9h1YzxQLmvuIty/Qr58+wfjaeHA7Y/Hrp/vm9bOPwCkTvw8HA50Z+qNtWOtf94'
+              'gP48Pv0ncp0rTibaiSeOv+6uwH2CabEiGAS9a8jy+0OjTUF/htWHy+hsbVjro6Oz4YqRb5yF9rriOL2+NtsWg7iZ6LvfoT9/hT+8'
+              'UP2abt5fZeGTsOhfExYHnfXhb9ZNOL2Z0pR2emQE/qSKtgXvm/8f12p+d3t/JEnDmKfWjgvj7eiGb1skF/PzepSX5GtoC71x3PGM'
+              'OV7O4itMZxrxEab1Ao/8vMyMgyHSzlIc+ScTpSWRZdxUjZnQ2iaZffvhNRs/VXfKOPPbzthZZQRBfKz/4coN/iNTtVf3p7dvBE5o'
+              'SPtkHfwXivz9PMRjlDRYCuf96fV9G4s5fv55d3/7N+u3v0GIdTO9bWYJbHR66L4h39/ah7vm590X7avXnNWaVjeN3eWHxl0zLq09'
+              'a304f3QLnNo9RaS5JM/7X67L6lvmYJO9sAlvP7wWzccJ/PP2zI67lVqD8fn318RoOt1BbDpgNR0I/PY0SvJwdj78esgp5HpsqctT'
+              'fy+91T+trTe81f/Ssdz/i5ppP4w/VT5x1911ReIagb8Qob29U9x+yr2uSNy8jjGn+eaG3RaZkbc3PO/eiNL+42g/F6n9x7Hf/2yM'
+              'F9PVXn29pq398fAc6++VOH57Rq+dHn7ig8vZ/rqLmWcH//jMtg9HXM6P/blPhYczf83sHk4ZnQZ7dtbvzSOuP4L1iwdcfwT51bOq'
+              'J1Ken1Z9ORefOTr5QxT8igMTr44wvHVq4iXgl45OvIT//PmJ9pQFejy2cZWvWu1ocDgxodn5QVU5c3w9K2wfzwq1uDS9y6KnOABn'
+              'RcezbZce4Z/Z1hV++5cP5f5f2swnrr3S9tP36oMP+6VTulGM3p2fOXj37OV++n3up35OifWDWulJi3rpNT96218rUy/9i63H/aqe'
+              'dGFRvlCJzkNkn3nu38TzyxPIa+3vLPrutQyl/y9GbKzD'
           )
           exec(compile(zlib.decompress(base64.b64decode(payload)), 'mia_source_generator.py','exec'))
           PY
 
-      - name: Build Mia V16.3, Italian
+      - name: Build Mia V16.3.1, Italian
         env:
           MIA_WAKE: ${{ inputs.wake_word }}
         shell: bash
@@ -2110,13 +2110,13 @@ jobs:
       - name: Upload experimental firmware
         uses: actions/upload-artifact@v4
         with:
-          name: mia-italiano-v16-3-${{ inputs.wake_word }}
+          name: mia-italiano-v16-3-1-${{ inputs.wake_word }}
           path: build/merged-binary.bin
           if-no-files-found: error
 
       - name: Upload OTA application only
         uses: actions/upload-artifact@v4
         with:
-          name: mia-ota-app-v16-3-${{ inputs.wake_word }}
+          name: mia-ota-app-v16-3-1-${{ inputs.wake_word }}
           path: build/xiaozhi.bin
           if-no-files-found: error
